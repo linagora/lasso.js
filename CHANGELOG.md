@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Prebuilds**: `linux-x64` is now built in the same Debian 12 (bookworm)
+  container as `linux-arm64`, so both Linux binaries target Lasso 2.8.1
+  (previously Lasso 2.8.2 for x64)
+- **Prebuilds**: each binary is checked to load before publishing and ships a
+  `build-info.json` with the Lasso, libxml2, xmlsec1 and glib versions it was
+  built against
+- **Docs**: document the prebuilt binaries and the runtime-only dependencies
+
 ## [0.2.3] - 2026-06-20
 
 - Update dependencies

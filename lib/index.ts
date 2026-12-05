@@ -28,7 +28,8 @@ interface NativeBinding {
 }
 
 // Load native binding
-// node-gyp-build looks for prebuilds first, then falls back to build/Release
+// node-gyp-build uses build/Release when present (local build), otherwise the
+// prebuild matching this platform from prebuilds/
 let binding: NativeBinding;
 try {
    

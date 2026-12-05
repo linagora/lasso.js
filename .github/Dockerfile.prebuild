@@ -1,3 +1,7 @@
+# Builds the Linux prebuilds (x64 and arm64) against the same baseline:
+# Debian 12 (bookworm), Lasso 2.8.1. A binding built against an older Lasso
+# keeps working with newer 2.x releases (same liblasso.so.3), not the reverse,
+# so do not move this to a newer distribution without a reason.
 FROM node:22-bookworm AS builder
 
 # Install build dependencies
@@ -6,6 +10,7 @@ RUN apt-get update && apt-get install -y \
     libxml2-dev \
     libxmlsec1-dev \
     libglib2.0-dev \
+    pkg-config \
     python3 \
     make \
     g++ \
@@ -19,8 +24,8 @@ COPY . .
 # Install dependencies (ignore scripts to avoid premature build)
 RUN npm ci --ignore-scripts
 
-# Build prebuilds
-RUN npm run prebuildify
+# Build prebuilds, check they load and record what they were built with
+RUN npm run prebuildify && sh .github/prebuild-info.sh
 
 # Final stage - only prebuilds
 FROM scratch

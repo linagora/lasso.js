@@ -92,8 +92,9 @@ Napi::Value Shutdown(const Napi::CallbackInfo& info) {
 /**
  * Check Lasso library version
  * @returns {string} Lasso version string
- * Note: This returns the version the binding was compiled against.
- * Update LASSO_JS_VERSION in binding.gyp when upgrading Lasso.
+ * Note: This returns the version the binding was compiled against
+ * (LASSO_JS_VERSION, set by binding.gyp from `pkg-config --modversion lasso`),
+ * not the version of the library loaded at runtime.
  */
 Napi::Value CheckVersion(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
