@@ -15,7 +15,20 @@ Provides complete SAML 2.0 Identity Provider (IdP) and Service Provider (SP) fun
 
 ## Prerequisites
 
-### System Dependencies
+lasso.js links dynamically to the system Lasso library: it must be installed
+even when a [prebuilt binary](#prebuilt-binaries) is used.
+
+### Runtime Only (prebuilt binaries)
+
+| System | Package |
+|---|---|
+| Debian/Ubuntu | `sudo apt-get install -y liblasso3` |
+| Fedora/RHEL | `sudo dnf install -y lasso` |
+| macOS | `brew install lasso` |
+
+### Build Dependencies (compiling from source)
+
+Needed when no prebuilt binary matches your system, or when it cannot be loaded.
 
 **Debian/Ubuntu:**
 ```bash
@@ -45,6 +58,27 @@ brew install lasso libxml2 xmlsec1 glib
 ```bash
 npm install lasso.js
 ```
+
+### Prebuilt Binaries
+
+The npm package ships prebuilt N-API binaries (one per platform, valid for all
+supported Node.js versions):
+
+| Target | Built on | Links to |
+|---|---|---|
+| `linux-x64` | Debian 12 (bookworm), Lasso 2.8.1 | `liblasso.so.3` |
+| `linux-arm64` | Debian 12 (bookworm), Lasso 2.8.1 | `liblasso.so.3` |
+| `darwin-arm64` | macOS with Homebrew Lasso | `/opt/homebrew/opt/lasso/lib/liblasso.3.dylib` |
+
+Linux binaries are built against an old Lasso on purpose: they keep working with
+newer Lasso 2.x releases. Each binary comes with a `build-info.json` next to it
+(`node_modules/lasso.js/prebuilds/<target>/build-info.json`) giving the exact
+Lasso, libxml2, xmlsec1 and glib versions it was compiled against.
+
+At install time the prebuilt binary is loaded once to check it works; if it does
+not (other platform such as `darwin-x64`, missing or incompatible Lasso, Lasso
+installed outside Homebrew on macOS), lasso.js is compiled from source, which
+requires the [build dependencies](#build-dependencies-compiling-from-source).
 
 ## Quick Start
 
@@ -159,7 +193,7 @@ function processSsoResponse(samlResponse: string) {
 
 - `init()` - Initialize Lasso library (must be called first)
 - `shutdown()` - Shutdown Lasso library
-- `checkVersion()` - Get Lasso version string
+- `checkVersion()` - Get the Lasso version the native binding was compiled against
 - `isInitialized()` - Check if Lasso is initialized
 
 ### Server Class
