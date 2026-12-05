@@ -54,32 +54,14 @@ jobs:
           fi
           echo "✅ Tag version matches package.json version: $PKG_VERSION"
 
-  build:
+  build-macos:
     needs: test
     if: startsWith(github.ref, 'refs/tags/v')
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x64
-          - os: macos-14
-            target: darwin-arm64
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install system dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            liblasso3-dev \
-            libxml2-dev \
-            libxmlsec1-dev \
-            libglib2.0-dev
-
-      - name: Install system dependencies (macOS)
-        if: runner.os == 'macOS'
+      - name: Install system dependencies
         run: brew install lasso libxml2 xmlsec1 glib pkg-config
 
       - name: Setup Node.js
@@ -94,30 +76,43 @@ jobs:
       - name: Build prebuilds
         run: npm run prebuildify
 
+      - name: Check prebuilds and record build info
+        run: sh .github/prebuild-info.sh
+
       - name: Upload prebuilds
         uses: actions/upload-artifact@v5
         with:
-          name: prebuilds-${{ matrix.target }}
+          name: prebuilds-darwin-arm64
           path: prebuilds/
 
-  build-linux-arm64:
+  # Both Linux targets are built in the same Debian bookworm container, so they
+  # share one Lasso baseline (see .github/Dockerfile.prebuild).
+  build-linux:
     needs: test
     if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      matrix:
+        include:
+          - target: linux-x64
+            platform: linux/amd64
+          - target: linux-arm64
+            platform: linux/arm64
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
       - name: Set up QEMU
+        if: matrix.platform == 'linux/arm64'
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
 
-      - name: Build in arm64 container
+      - name: Build in container
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: .github/Dockerfile.arm64
-          platforms: linux/arm64
+          file: .github/Dockerfile.prebuild
+          platforms: ${{ matrix.platform }}
           push: false
           outputs: type=local,dest=./output
 
@@ -127,11 +122,11 @@ jobs:
       - name: Upload prebuilds
         uses: actions/upload-artifact@v5
         with:
-          name: prebuilds-linux-arm64
+          name: prebuilds-${{ matrix.target }}
           path: prebuilds/
 
   publish:
-    needs: [build, build-linux-arm64]
+    needs: [build-macos, build-linux]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -161,6 +156,19 @@ jobs:
 
       - name: List prebuilds
         run: ls -laR prebuilds/
+
+      - name: Summarize build info
+        run: |
+          {
+            echo "## Prebuilds"
+            echo
+            echo "| Target | Lasso | Linked library | libxml2 | xmlsec1 | Built on |"
+            echo "|---|---|---|---|---|---|"
+            for f in prebuilds/*/build-info.json; do
+              jq -r '"| \(.target) | \(.lasso) | `\(.liblasso)` | \(.libxml2) | \(.xmlsec1) | \(.builtOn) |"' "$f"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat prebuilds/*/build-info.json
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
