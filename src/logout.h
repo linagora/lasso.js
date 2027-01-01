@@ -33,12 +33,18 @@ class Logout : public Napi::ObjectWrap<Logout> {
   void SetIdentity(const Napi::CallbackInfo& info, const Napi::Value& value);
   Napi::Value GetSession(const Napi::CallbackInfo& info);
   void SetSession(const Napi::CallbackInfo& info, const Napi::Value& value);
+  Napi::Value GetNameId(const Napi::CallbackInfo& info);
+  Napi::Value GetNameIdFormat(const Napi::CallbackInfo& info);
+  Napi::Value GetSessionIndexes(const Napi::CallbackInfo& info);
   Napi::Value GetMsgUrl(const Napi::CallbackInfo& info);
   Napi::Value GetRelayState(const Napi::CallbackInfo& info);
   void SetRelayState(const Napi::CallbackInfo& info, const Napi::Value& value);
   Napi::Value GetMsgBody(const Napi::CallbackInfo& info);
 
+  LassoSaml2NameID* ReceivedNameId() const;
+
   LassoLogout* logout_;
+  bool request_verified_ = false;
   Napi::ObjectReference server_ref_;
 };
 

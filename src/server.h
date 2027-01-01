@@ -36,6 +36,8 @@ class Server : public Napi::ObjectWrap<Server> {
 
   // Getters
   Napi::Value GetEntityId(const Napi::CallbackInfo& info);
+  Napi::Value GetSignatureMethod(const Napi::CallbackInfo& info);
+  void SetSignatureMethod(const Napi::CallbackInfo& info, const Napi::Value& value);
 
   LassoServer* server_;
   bool owns_server_;

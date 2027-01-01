@@ -138,6 +138,12 @@ export interface SamlSpConfig {
   /** Session property name to store user (default: 'user') */
   sessionProperty?: string;
 
+  /**
+   * Algorithm used to sign messages (default: RSA-SHA256). Use
+   * SignatureMethod.RSA_SHA1 only for an IdP which supports nothing else
+   */
+  signatureMethod?: lasso.SignatureMethod;
+
   /** NameID format to request (default: the one of the SP metadata) */
   nameIdFormat?: string;
 
@@ -360,6 +366,10 @@ export function createSamlSp(config: SamlSpConfig): Router {
 
     spMetadataXml = spMeta;
     const newServer = lasso.Server.fromBuffers(spMeta, spKeyPem, spCertPem);
+
+    if (config.signatureMethod !== undefined) {
+      newServer.signatureMethod = config.signatureMethod;
+    }
 
     // Add IdP as provider
     const idpEntityId = config.idpEntityId || extractEntityId(idpMeta);

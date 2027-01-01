@@ -23,6 +23,9 @@ Napi::Object Logout::Init(Napi::Env env, Napi::Object exports) {
     // Getters/Setters
     InstanceAccessor("identity", &Logout::GetIdentity, &Logout::SetIdentity),
     InstanceAccessor("session", &Logout::GetSession, &Logout::SetSession),
+    InstanceAccessor("nameId", &Logout::GetNameId, nullptr),
+    InstanceAccessor("nameIdFormat", &Logout::GetNameIdFormat, nullptr),
+    InstanceAccessor("sessionIndexes", &Logout::GetSessionIndexes, nullptr),
     InstanceAccessor("relayState", &Logout::GetRelayState, &Logout::SetRelayState),
     InstanceAccessor("msgUrl", &Logout::GetMsgUrl, nullptr),
     InstanceAccessor("msgBody", &Logout::GetMsgBody, nullptr),
@@ -135,10 +138,12 @@ Napi::Value Logout::ProcessRequestMsg(const Napi::CallbackInfo& info) {
 
   std::string message = info[0].As<Napi::String>().Utf8Value();
 
+  request_verified_ = false;
   gchar* msg = g_strdup(message.c_str());
   int rc = lasso_logout_process_request_msg(logout_, msg);
   g_free(msg);
   ThrowIfError(env, rc, "lasso_logout_process_request_msg");
+  request_verified_ = true;
 
   return env.Undefined();
 }
@@ -283,6 +288,56 @@ void Logout::SetSession(const Napi::CallbackInfo& info, const Napi::Value& value
     lasso_profile_set_session_from_dump(LASSO_PROFILE(logout_),
       lasso_session_dump(session->GetSession()));
   }
+}
+
+/**
+ * NameID of the received LogoutRequest, decrypted if needed
+ *
+ * Lasso keeps the content of a request it refuses: nothing of it is exposed.
+ */
+LassoSaml2NameID* Logout::ReceivedNameId() const {
+  LassoNode* nameId = LASSO_PROFILE(logout_)->nameIdentifier;
+  return request_verified_ && nameId && LASSO_IS_SAML2_NAME_ID(nameId)
+    ? LASSO_SAML2_NAME_ID(nameId) : nullptr;
+}
+
+Napi::Value Logout::GetNameId(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  LassoSaml2NameID* nameId = ReceivedNameId();
+  return nameId && nameId->content
+    ? Napi::String::New(env, nameId->content) : env.Null();
+}
+
+Napi::Value Logout::GetNameIdFormat(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  LassoSaml2NameID* nameId = ReceivedNameId();
+  return nameId && nameId->Format
+    ? Napi::String::New(env, nameId->Format) : env.Null();
+}
+
+/**
+ * Sessions the received LogoutRequest ends. Empty: all those of the NameID
+ */
+Napi::Value Logout::GetSessionIndexes(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  Napi::Array result = Napi::Array::New(env);
+
+  LassoNode* request = LASSO_PROFILE(logout_)->request;
+  if (!request_verified_ || !request || !LASSO_IS_SAMLP2_LOGOUT_REQUEST(request)) {
+    return result;
+  }
+
+  GList* indexes = lasso_samlp2_logout_request_get_session_indexes(
+    LASSO_SAMLP2_LOGOUT_REQUEST(request));
+  uint32_t i = 0;
+  for (GList* item = indexes; item; item = item->next) {
+    if (item->data) {
+      result.Set(i++, Napi::String::New(env, static_cast<const char*>(item->data)));
+    }
+  }
+  g_list_free_full(indexes, g_free);
+
+  return result;
 }
 
 Napi::Value Logout::GetRelayState(const Napi::CallbackInfo& info) {

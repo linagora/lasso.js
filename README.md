@@ -221,6 +221,9 @@ const server = Server.fromDump(dumpString);
 server.addProvider(providerId, metadataPath, publicKeyPath?, caCertPath?);
 server.addProviderFromBuffer(providerId, metadata, publicKey?);
 
+// Algorithm of signatures, RSA-SHA256 by default. For an old provider:
+server.signatureMethod = SignatureMethod.RSA_SHA1;
+
 // Get provider info
 const provider = server.getProvider(providerId);
 
@@ -275,6 +278,11 @@ logout.initRequest(providerId?, method?);
 const result = logout.buildRequestMsg();
 
 logout.processRequestMsg(message, method?);
+// Find the session to end from the request, e.g. with SOAP: there is no cookie
+logout.nameId;
+logout.nameIdFormat;
+logout.sessionIndexes; // [] when the request ends all the sessions of the NameID
+logout.session = session;
 logout.validateRequest();
 const result = logout.buildResponseMsg();
 
@@ -363,6 +371,9 @@ Requirements:
 
 Logout requests sent by the IdP using SOAP are not handled by this middleware,
 since they don't come from the user's browser. Use the `Logout` class.
+
+Messages are signed using RSA-SHA256. For an IdP which only supports RSA-SHA1,
+set `signatureMethod: SignatureMethod.RSA_SHA1`.
 
 ### Endpoints Created
 

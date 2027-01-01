@@ -54,6 +54,8 @@ Napi::Object Server::Init(Napi::Env env, Napi::Object exports) {
 
     // Getters
     InstanceAccessor("entityId", &Server::GetEntityId, nullptr),
+    InstanceAccessor("signatureMethod", &Server::GetSignatureMethod,
+                     &Server::SetSignatureMethod),
   });
 
   constructor = Napi::Persistent(func);
@@ -156,6 +158,9 @@ Napi::Value Server::FromBuffers(const Napi::CallbackInfo& info) {
   if (!server) {
     throw Napi::Error::New(env, "Failed to create Lasso server from buffers");
   }
+
+  // Lasso's default is RSA-SHA1
+  server->signature_method = LASSO_SIGNATURE_METHOD_RSA_SHA256;
 
   return NewInstance(env, server);
 }
@@ -351,6 +356,44 @@ Napi::Value Server::GetEntityId(const Napi::CallbackInfo& info) {
   }
 
   return Napi::String::New(env, entityId);
+}
+
+/**
+ * Algorithm used to sign messages and assertions
+ */
+Napi::Value Server::GetSignatureMethod(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+
+  if (!server_) {
+    return env.Null();
+  }
+
+  return Napi::Number::New(env, server_->signature_method);
+}
+
+void Server::SetSignatureMethod(const Napi::CallbackInfo& info, const Napi::Value& value) {
+  Napi::Env env = info.Env();
+
+  if (!server_) {
+    throw Napi::Error::New(env, "Invalid Server object");
+  }
+  if (!value.IsNumber()) {
+    throw Napi::TypeError::New(env, "signatureMethod must be a SignatureMethod");
+  }
+
+  // The key is always a RSA one here: Lasso would fail on others when signing
+  double method = value.As<Napi::Number>().DoubleValue();
+  for (LassoSignatureMethod known : {
+         LASSO_SIGNATURE_METHOD_RSA_SHA1,
+         LASSO_SIGNATURE_METHOD_RSA_SHA256,
+         LASSO_SIGNATURE_METHOD_RSA_SHA384,
+         LASSO_SIGNATURE_METHOD_RSA_SHA512 }) {
+    if (method == known) {
+      server_->signature_method = known;
+      return;
+    }
+  }
+  throw Napi::RangeError::New(env, "Unknown signatureMethod");
 }
 
 } // namespace lasso_js
