@@ -74,6 +74,7 @@ export function isInitialized(): boolean {
 // Re-export native classes with TypeScript interfaces
 
 import type {
+  AuthnRequestOptions,
   HttpMethod,
   MessageResult,
   NameIdFormatType,
@@ -144,7 +145,11 @@ export const Server: ServerConstructor = binding.Server;
 
 // Login class interface
 interface LoginConstructor {
-  new (server: Server): Login;
+  /**
+   * @param server - Server of this provider
+   * @param dump - Result of login.dump(), to continue a previous login
+   */
+  new (server: Server, dump?: string): Login;
 }
 
 /**
@@ -161,6 +166,10 @@ export interface Login {
   readonly nameId: string | null;
   /** Name ID format */
   readonly nameIdFormat: string | null;
+  /** Attributes of the assertion */
+  readonly attributes: SamlAttribute[];
+  /** Session index given by the IdP */
+  readonly sessionIndex: string | null;
   /** RelayState value */
   relayState: string | null;
   /** Message URL after building */
@@ -185,9 +194,14 @@ export interface Login {
   /**
    * Build a SAML assertion for the authenticated user (IdP)
    * @param authenticationMethod - Authentication context class URI
-   * @param authenticationInstant - When authentication occurred (ISO string, optional)
+   * @param authenticationInstant - When authentication occurred (ISO string, default: now)
+   * @param lifetime - Validity of the assertion in seconds (default: 300)
    */
-  buildAssertion(authenticationMethod?: string, authenticationInstant?: string): void;
+  buildAssertion(
+    authenticationMethod?: string,
+    authenticationInstant?: string,
+    lifetime?: number,
+  ): void;
 
   /**
    * Set the NameID for the assertion (IdP)
@@ -217,12 +231,20 @@ export interface Login {
   initAuthnRequest(providerId?: string, method?: HttpMethod): void;
 
   /**
+   * Set options of the AuthnRequest (SP). Must be called between
+   * initAuthnRequest() and buildAuthnRequestMsg()
+   */
+  setAuthnRequestOptions(options: AuthnRequestOptions): void;
+
+  /**
    * Build the AuthnRequest message (SP)
    */
   buildAuthnRequestMsg(): MessageResult;
 
   /**
-   * Process a SAML Response (SP)
+   * Process a SAML Response (SP). Checks signature, issuer, dates and
+   * audience. InResponseTo is checked only if this object has sent the request,
+   * directly or through a dump: see dump()
    * @param message - The SAML Response
    */
   processResponseMsg(message: string): void;
@@ -231,6 +253,11 @@ export interface Login {
    * Accept the SSO (SP)
    */
   acceptSso(): void;
+
+  /**
+   * Dump this login to string, to continue it later: new Login(server, dump)
+   */
+  dump(): string;
 }
 
 export const Login: LoginConstructor = binding.Login;
@@ -248,6 +275,8 @@ export interface Logout {
   identity: Identity | null;
   /** Session object */
   session: Session | null;
+  /** RelayState value */
+  relayState: string | null;
   /** Message URL after building */
   readonly msgUrl: string | null;
   /** Message body after building */

@@ -34,6 +34,8 @@ class Logout : public Napi::ObjectWrap<Logout> {
   Napi::Value GetSession(const Napi::CallbackInfo& info);
   void SetSession(const Napi::CallbackInfo& info, const Napi::Value& value);
   Napi::Value GetMsgUrl(const Napi::CallbackInfo& info);
+  Napi::Value GetRelayState(const Napi::CallbackInfo& info);
+  void SetRelayState(const Napi::CallbackInfo& info, const Napi::Value& value);
   Napi::Value GetMsgBody(const Napi::CallbackInfo& info);
 
   LassoLogout* logout_;

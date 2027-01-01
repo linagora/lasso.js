@@ -16,6 +16,9 @@ const path = require("path");
 // Load lasso.js from parent directory (in real app, use: require('lasso.js'))
 const lasso = require("../../dist");
 
+const escapeHtml = (str) =>
+  String(str).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 const dataDir = path.join(__dirname, "data");
@@ -60,7 +63,7 @@ try {
   }
 } catch (err) {
   console.error("Failed to load IdP configuration:", err.message);
-  console.error("\\nRun 'npm run setup' first to generate certificates.");
+  console.error("\nRun 'npm run setup' first to generate certificates.");
   process.exit(1);
 }
 
@@ -98,10 +101,10 @@ app.get("/saml/metadata", (req, res) => {
 
 // Login page
 app.get("/login", (req, res) => {
-  const error = req.query.error || "";
+  const error = String(req.query.error || "");
   res.send(`
     <h1>Login</h1>
-    ${error ? `<p style="color:red">${error}</p>` : ""}
+    ${error ? `<p style="color:red">${escapeHtml(error)}</p>` : ""}
     <form method="POST" action="/login">
       <p>
         <label>Username: <input type="text" name="username" required></label>
@@ -160,12 +163,12 @@ app.get("/saml/sso", (req, res) => {
 
     // Create login object and process the request
     const login = new lasso.Login(server);
-    login.processAuthnRequestMsg(samlRequest);
-    login.validateRequestMsg();
+    // The signature covers the raw query string
+    login.processAuthnRequestMsg(req.originalUrl.split("?")[1]);
 
     // Store SAML context in session
     req.session.samlRequest = {
-      remoteProviderId: login.remoteProviderId,
+      login: login.dump(),
       relayState: relayState || "",
     };
 
@@ -194,10 +197,9 @@ app.post("/saml/sso", (req, res) => {
 
     const login = new lasso.Login(server);
     login.processAuthnRequestMsg(samlRequest);
-    login.validateRequestMsg();
 
     req.session.samlRequest = {
-      remoteProviderId: login.remoteProviderId,
+      login: login.dump(),
       relayState: relayState || "",
     };
 
@@ -222,15 +224,16 @@ app.get("/saml/respond", (req, res) => {
     const { user } = req.session;
     const { relayState } = req.session.samlRequest;
 
-    // Create a new login for the response
-    const login = new lasso.Login(server);
+    // Continue the login started when the request was received
+    const login = new lasso.Login(server, req.session.samlRequest.login);
+    login.validateRequestMsg();
 
-    // We need to re-process the original request to get the context
-    // In a real implementation, you'd store the login object dump in the session
-    // For this example, we'll initiate a response directly
-
-    // Set the NameID
+    // Set the user and its attributes
     login.setNameId(user.email, lasso.NameIdFormat.EMAIL);
+    login.setAttributes([
+      { name: "mail", values: [user.email] },
+      { name: "displayName", values: [user.name] },
+    ]);
 
     // Build the assertion
     login.buildAssertion(
@@ -257,9 +260,9 @@ app.get("/saml/respond", (req, res) => {
         <noscript>
           <p>JavaScript is disabled. Click the button to continue.</p>
         </noscript>
-        <form method="POST" action="${result.responseUrl}">
+        <form method="POST" action="${escapeHtml(result.responseUrl)}">
           <input type="hidden" name="SAMLResponse" value="${result.responseBody || ""}" />
-          ${relayState ? `<input type="hidden" name="RelayState" value="${relayState}" />` : ""}
+          ${relayState ? `<input type="hidden" name="RelayState" value="${escapeHtml(relayState)}" />` : ""}
           <noscript><input type="submit" value="Continue" /></noscript>
         </form>
       </body>
@@ -273,13 +276,13 @@ app.get("/saml/respond", (req, res) => {
 
 // Start server
 app.listen(PORT, () => {
-  console.log(`\\nIdP running at http://localhost:${PORT}`);
+  console.log(`\nIdP running at http://localhost:${PORT}`);
   console.log(`Metadata available at http://localhost:${PORT}/saml/metadata`);
 });
 
 // Cleanup on exit
 process.on("SIGINT", () => {
-  console.log("\\nShutting down...");
+  console.log("\nShutting down...");
   lasso.shutdown();
   process.exit(0);
 });

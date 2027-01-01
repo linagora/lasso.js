@@ -23,6 +23,7 @@ Napi::Object Logout::Init(Napi::Env env, Napi::Object exports) {
     // Getters/Setters
     InstanceAccessor("identity", &Logout::GetIdentity, &Logout::SetIdentity),
     InstanceAccessor("session", &Logout::GetSession, &Logout::SetSession),
+    InstanceAccessor("relayState", &Logout::GetRelayState, &Logout::SetRelayState),
     InstanceAccessor("msgUrl", &Logout::GetMsgUrl, nullptr),
     InstanceAccessor("msgBody", &Logout::GetMsgBody, nullptr),
   });
@@ -282,6 +283,19 @@ void Logout::SetSession(const Napi::CallbackInfo& info, const Napi::Value& value
     lasso_profile_set_session_from_dump(LASSO_PROFILE(logout_),
       lasso_session_dump(session->GetSession()));
   }
+}
+
+Napi::Value Logout::GetRelayState(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  const gchar* relayState = LASSO_PROFILE(logout_)->msg_relayState;
+  return relayState ? Napi::String::New(env, relayState) : env.Null();
+}
+
+void Logout::SetRelayState(const Napi::CallbackInfo& info, const Napi::Value& value) {
+  LassoProfile* profile = LASSO_PROFILE(logout_);
+  g_free(profile->msg_relayState);
+  profile->msg_relayState = value.IsString()
+    ? g_strdup(value.As<Napi::String>().Utf8Value().c_str()) : nullptr;
 }
 
 Napi::Value Logout::GetMsgUrl(const Napi::CallbackInfo& info) {

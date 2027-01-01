@@ -2,6 +2,8 @@
 #define LASSO_LOGIN_H
 
 #include <napi.h>
+#include <string>
+#include <vector>
 #include "server.h"
 
 namespace lasso_js {
@@ -30,7 +32,10 @@ class Login : public Napi::ObjectWrap<Login> {
   Napi::Value ProcessResponseMsg(const Napi::CallbackInfo& info);
   Napi::Value AcceptSso(const Napi::CallbackInfo& info);
 
+  Napi::Value SetAuthnRequestOptions(const Napi::CallbackInfo& info);
+
   // Common methods
+  Napi::Value Dump(const Napi::CallbackInfo& info);
   Napi::Value SetNameId(const Napi::CallbackInfo& info);
   Napi::Value SetAttributes(const Napi::CallbackInfo& info);
 
@@ -41,6 +46,8 @@ class Login : public Napi::ObjectWrap<Login> {
   void SetSession(const Napi::CallbackInfo& info, const Napi::Value& value);
   Napi::Value GetRemoteProviderId(const Napi::CallbackInfo& info);
   Napi::Value GetNameId(const Napi::CallbackInfo& info);
+  Napi::Value GetAttributes(const Napi::CallbackInfo& info);
+  Napi::Value GetSessionIndex(const Napi::CallbackInfo& info);
   Napi::Value GetNameIdFormat(const Napi::CallbackInfo& info);
   Napi::Value GetRelayState(const Napi::CallbackInfo& info);
   void SetRelayState(const Napi::CallbackInfo& info, const Napi::Value& value);
@@ -49,6 +56,25 @@ class Login : public Napi::ObjectWrap<Login> {
 
   // Copy the NameID given to setNameId() into the assertion, if both exist
   void ApplyNameId();
+
+  // Same for the attributes given to setAttributes()
+  void ApplyAttributes();
+
+  // Check validity dates and audience of the received assertions
+  void CheckConditions(Napi::Env env);
+
+  // Assertion built or received, NULL if there is none. Must be unreferenced
+  LassoSaml2Assertion* GetAssertion();
+
+  struct Attribute {
+    std::string name;
+    std::string nameFormat;
+    std::string friendlyName;
+    std::vector<std::string> values;
+  };
+  std::vector<Attribute> attributes_;
+  bool attributes_set_ = false;
+  bool response_valid_ = false;
 
   LassoLogin* login_;
   bool name_id_set_ = false;

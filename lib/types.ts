@@ -109,8 +109,24 @@ export interface ProviderInfo {
 export interface SamlAttribute {
   /** Attribute name */
   name: string;
-  /** Attribute name format (optional) */
+  /** Attribute name format (default: basic) */
   nameFormat?: string;
+  /** Human-readable name (optional) */
+  friendlyName?: string;
   /** Attribute values */
   values: string[];
+}
+
+/**
+ * Options of an AuthnRequest
+ */
+export interface AuthnRequestOptions {
+  /** Ask the IdP to authenticate the user again */
+  forceAuthn?: boolean;
+  /** Forbid any interaction with the user */
+  isPassive?: boolean;
+  /** Format of the NameID to return */
+  nameIdFormat?: string;
+  /** Required authentication context class */
+  authnContext?: string;
 }
