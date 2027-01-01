@@ -52,12 +52,21 @@ describe("server.signatureMethod", () => {
     );
   });
 
-  test("is kept by dump()", () => {
+  test("is RSA-SHA256 by default", () => {
+    const { idp, sp } = signingFederation();
+    expect(sp.signatureMethod).toBe(SignatureMethod.RSA_SHA256);
+    expect(requestAlgorithm(sp)).toMatch(/rsa-sha256$/);
+    const assertion = sso(idp, sp).spLogin.session?.getAssertions(IDP)[0];
+    expect(assertion).toMatch(/SignatureMethod Algorithm="[^"]*rsa-sha256"/);
+    expect(assertion).not.toContain("sha1");
+  });
+
+  test.each(["RSA_SHA1", "RSA_SHA512"] as const)("%s is kept by dump()", (name) => {
     const { sp } = signingFederation();
-    sp.signatureMethod = SignatureMethod.RSA_SHA256;
+    sp.signatureMethod = SignatureMethod[name];
     const restored = Server.fromDump(sp.dump());
-    expect(restored.signatureMethod).toBe(SignatureMethod.RSA_SHA256);
-    expect(requestAlgorithm(restored)).toMatch(/rsa-sha256$/);
+    expect(restored.signatureMethod).toBe(SignatureMethod[name]);
+    expect(requestAlgorithm(restored)).toBe(requestAlgorithm(sp));
   });
 
   // 2 and 5 are DSA and HMAC in Lasso

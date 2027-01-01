@@ -9,10 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `server.signatureMethod`: algorithm used to sign messages and assertions. The
-  default is still RSA-SHA1
+- `server.signatureMethod`, and `signatureMethod` option of the Express
+  middleware: algorithm used to sign messages and assertions
 - `logout.nameId`, `logout.nameIdFormat` and `logout.sessionIndexes`: session
   ended by a received logout request
+
+### Changed
+
+- Messages and assertions are signed using RSA-SHA256 instead of RSA-SHA1. For a
+  provider which only supports RSA-SHA1, set `signatureMethod` to
+  `SignatureMethod.RSA_SHA1`. A server restored by `Server.fromDump()` keeps the
+  algorithm of its dump: dumps made by previous versions still use RSA-SHA1
 
 ## [0.4.1] - 2027-01-01
 

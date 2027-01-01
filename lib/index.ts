@@ -102,8 +102,8 @@ export interface Server {
   /** Entity ID of this server */
   readonly entityId: string;
   /**
-   * Algorithm used to sign messages and assertions. Lasso's default is
-   * RSA-SHA1, which many providers refuse. Kept by dump()
+   * Algorithm used to sign messages and assertions (default: RSA-SHA256).
+   * Kept by dump(): a restored server has the one it was dumped with
    */
   signatureMethod: SignatureMethod;
 

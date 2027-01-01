@@ -159,6 +159,9 @@ Napi::Value Server::FromBuffers(const Napi::CallbackInfo& info) {
     throw Napi::Error::New(env, "Failed to create Lasso server from buffers");
   }
 
+  // Lasso's default is RSA-SHA1
+  server->signature_method = LASSO_SIGNATURE_METHOD_RSA_SHA256;
+
   return NewInstance(env, server);
 }
 

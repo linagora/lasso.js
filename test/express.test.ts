@@ -15,6 +15,7 @@ import {
   type SamlUser,
   type Server,
   Session,
+  SignatureMethod,
 } from "../dist";
 import { createFederation, fixture, IDP, queryOf, SP } from "./helpers";
 
@@ -146,6 +147,21 @@ describe("Express middleware", () => {
     };
     return { login, body, res: await browser.request("/saml/acs", body) };
   }
+
+  test.each([
+    [undefined, /rsa-sha256$/],
+    [SignatureMethod.RSA_SHA1, /rsa-sha1$/],
+  ])("signatureMethod: %s", async (signatureMethod, expected) => {
+    const browser = await start({
+      signatureMethod,
+      spMetadata: fixture("sp-metadata.xml").replace(
+        'AuthnRequestsSigned="false"',
+        'AuthnRequestsSigned="true"'
+      ),
+    });
+    const { location } = await browser.request("/saml/login");
+    expect(new URL(location).searchParams.get("SigAlg")).toMatch(expected);
+  });
 
   test("login", async () => {
     const browser = await start();
