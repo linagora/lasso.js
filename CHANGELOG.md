@@ -15,8 +15,8 @@ All previous versions are affected:
   terminated the Node.js process. Errors are now thrown as JavaScript exceptions
 - **Denial of service**: some XML elements made Lasso abort the process, without
   any signature. They are now refused
-- **SSO**: assertions which are expired or intended for another audience are
-  refused
+- **SSO**: assertions which are expired or intended for another provider
+  (audience, recipient) are refused, as well as responses with several assertions
 - **Express**: a response must match the request sent by the same session, and
   can't be replayed
 - **Express**: `returnTo=/\evil.com` redirected to another site after login
