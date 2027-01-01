@@ -1,4 +1,5 @@
 #include <napi.h>
+#include <cstring>
 #include <string>
 
 // Include libxml2 headers before lasso.h to avoid extern "C" template conflict
@@ -9,6 +10,13 @@
 
 // Now include lasso - its extern "C" won't re-include the problematic headers
 #include <lasso/lasso.h>
+#include <lasso/xml/ecp/ecp_relaystate.h>
+#include <lasso/xml/ecp/ecp_request.h>
+#include <lasso/xml/ecp/ecp_response.h>
+#include <lasso/xml/paos_request.h>
+#include <lasso/xml/paos_response.h>
+#include <lasso/xml/saml-2.0/samlp2_logout_request.h>
+#include <lasso/xml/saml-2.0/samlp2_manage_name_id_request.h>
 #include "utils.h"
 #include "server.h"
 #include "login.h"
@@ -44,6 +52,74 @@ static void ConfigureXmlSecurity() {
 }
 
 /**
+ * Workaround: some Lasso classes call abort() when they read an XML node which
+ * lacks a mandatory element. Any of them can be read from any message, before
+ * the signature check: a remote user was able to kill the process.
+ *
+ * Replace the init_from_xml method of these classes to return an error instead.
+ */
+
+// Same as the original method, without abort(). It must read the node only
+// once: nested requests would take an exponential time
+static int LogoutRequestInitFromXml(LassoNode* node, xmlNode* xmlnode) {
+  LassoNodeClass* parent = LASSO_NODE_CLASS(
+    g_type_class_peek(g_type_parent(LASSO_TYPE_SAMLP2_LOGOUT_REQUEST)));
+  int rc = parent->init_from_xml(node, xmlnode);
+  if (rc != 0) {
+    return rc;
+  }
+
+  LassoSamlp2LogoutRequest* request = LASSO_SAMLP2_LOGOUT_REQUEST(node);
+  int ids = (request->BaseID != nullptr) + (request->NameID != nullptr) +
+            (request->EncryptedID != nullptr);
+  if (ids != 1) {
+    return 1;
+  }
+
+  GList* sessionIndexes = nullptr;
+  for (xmlNode* child = xmlnode->children; child; child = child->next) {
+    if (child->type == XML_ELEMENT_NODE && child->ns && child->ns->href &&
+        strcmp(reinterpret_cast<const char*>(child->name), "SessionIndex") == 0 &&
+        strcmp(reinterpret_cast<const char*>(child->ns->href),
+               LASSO_SAML2_PROTOCOL_HREF) == 0) {
+      xmlChar* content = xmlNodeGetContent(child);
+      if (content) {
+        sessionIndexes = g_list_append(
+          sessionIndexes, g_strdup(reinterpret_cast<const char*>(content)));
+        xmlFree(content);
+      }
+    }
+  }
+  lasso_samlp2_logout_request_set_session_indexes(request, sessionIndexes);
+  g_list_free_full(sessionIndexes, g_free);
+
+  return 0;
+}
+
+// For the classes of the profiles that lasso.js doesn't provide
+static int RefuseXml(LassoNode* /*node*/, xmlNode* /*xmlnode*/) {
+  return 1;
+}
+
+static void InstallAbortWorkaround() {
+  // References are kept: these classes must not be unloaded
+  LASSO_NODE_CLASS(g_type_class_ref(LASSO_TYPE_SAMLP2_LOGOUT_REQUEST))
+    ->init_from_xml = LogoutRequestInitFromXml;
+
+  const GType refused[] = {
+    lasso_samlp2_manage_name_id_request_get_type(),
+    lasso_ecp_request_get_type(),
+    lasso_ecp_response_get_type(),
+    lasso_ecp_relay_state_get_type(),
+    lasso_paos_request_get_type(),
+    lasso_paos_response_get_type(),
+  };
+  for (GType type : refused) {
+    LASSO_NODE_CLASS(g_type_class_ref(type))->init_from_xml = RefuseXml;
+  }
+}
+
+/**
  * Initialize Lasso library
  * Must be called before any other Lasso function
  */
@@ -61,6 +137,7 @@ Napi::Value Init(const Napi::CallbackInfo& info) {
   if (rc != 0) {
     throw LassoError(env, rc, "lasso_init");
   }
+  InstallAbortWorkaround();
 
   // Register cleanup hook to shut down lasso before V8 terminates
   napi_add_env_cleanup_hook(env, EnvironmentCleanupHook, nullptr);

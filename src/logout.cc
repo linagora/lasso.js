@@ -1,4 +1,5 @@
 #include "logout.h"
+#include <lasso/xml/saml-2.0/samlp2_logout_request.h>
 #include "identity.h"
 #include "session.h"
 #include "utils.h"
@@ -22,6 +23,7 @@ Napi::Object Logout::Init(Napi::Env env, Napi::Object exports) {
     // Getters/Setters
     InstanceAccessor("identity", &Logout::GetIdentity, &Logout::SetIdentity),
     InstanceAccessor("session", &Logout::GetSession, &Logout::SetSession),
+    InstanceAccessor("relayState", &Logout::GetRelayState, &Logout::SetRelayState),
     InstanceAccessor("msgUrl", &Logout::GetMsgUrl, nullptr),
     InstanceAccessor("msgBody", &Logout::GetMsgBody, nullptr),
   });
@@ -146,6 +148,14 @@ Napi::Value Logout::ProcessRequestMsg(const Napi::CallbackInfo& info) {
  */
 Napi::Value Logout::ValidateRequest(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
+
+  // Lasso reads the issuer without checking that there is one
+  LassoNode* request = LASSO_PROFILE(logout_)->request;
+  if (!request || (LASSO_IS_SAMLP2_LOGOUT_REQUEST(request) &&
+      (!LASSO_SAMLP2_REQUEST_ABSTRACT(request)->Issuer ||
+       !LASSO_SAMLP2_REQUEST_ABSTRACT(request)->Issuer->content))) {
+    throw Napi::Error::New(env, "No valid LogoutRequest to validate");
+  }
 
   int rc = lasso_logout_validate_request(logout_);
   ThrowIfError(env, rc, "lasso_logout_validate_request");
@@ -273,6 +283,19 @@ void Logout::SetSession(const Napi::CallbackInfo& info, const Napi::Value& value
     lasso_profile_set_session_from_dump(LASSO_PROFILE(logout_),
       lasso_session_dump(session->GetSession()));
   }
+}
+
+Napi::Value Logout::GetRelayState(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  const gchar* relayState = LASSO_PROFILE(logout_)->msg_relayState;
+  return relayState ? Napi::String::New(env, relayState) : env.Null();
+}
+
+void Logout::SetRelayState(const Napi::CallbackInfo& info, const Napi::Value& value) {
+  LassoProfile* profile = LASSO_PROFILE(logout_);
+  g_free(profile->msg_relayState);
+  profile->msg_relayState = value.IsString()
+    ? g_strdup(value.As<Napi::String>().Utf8Value().c_str()) : nullptr;
 }
 
 Napi::Value Logout::GetMsgUrl(const Napi::CallbackInfo& info) {

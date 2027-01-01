@@ -18,7 +18,7 @@
         "<!@(node -p \"require('node-addon-api').include\")"
       ],
       "defines": [
-        "NAPI_DISABLE_CPP_EXCEPTIONS",
+        "NAPI_CPP_EXCEPTIONS",
         "LASSO_JS_VERSION=\"<!@(pkg-config --modversion lasso)\""
       ],
       "conditions": [

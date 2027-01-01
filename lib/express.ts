@@ -17,7 +17,11 @@ interface SamlSessionData {
     relayState: string;
     nonce: string;
     timestamp: number;
+    /** Dump of the login, to check that the response matches the request */
+    login: string;
   };
+  /** Dump of the Lasso session, needed by the logout */
+  samlSession?: string;
   samlNameId?: string;
   samlNameIdFormat?: lasso.NameIdFormatType;
   [key: string]: unknown;
@@ -30,11 +34,9 @@ interface ExpressSession extends SamlSessionData {
   regenerate(callback: (err: Error | null) => void): void;
 }
 
-/**
- * Request with session
- */
-interface RequestWithSession extends Request {
-  session?: ExpressSession;
+// Session of the request, whatever the session middleware and its types
+function getSession(req: Request): ExpressSession | undefined {
+  return (req as unknown as { session?: ExpressSession }).session;
 }
 
 /**
@@ -55,6 +57,12 @@ export function escapeHtml(str: string): string {
  * @internal Exported for testing
  */
 export function isValidRedirectUrl(url: string, allowedHosts?: string[]): boolean {
+  // Browsers read "\\" as "/" and ignore control characters: "/\\evil.com" and
+  // "/\t/evil.com" are protocol-relative URLs
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f]/.test(url)) {
+    return false;
+  }
   // Allow relative URLs (but not protocol-relative)
   if (url.startsWith("/") && !url.startsWith("//")) {
     return true;
@@ -63,7 +71,10 @@ export function isValidRedirectUrl(url: string, allowedHosts?: string[]): boolea
   if (allowedHosts?.length) {
     try {
       const parsed = new URL(url);
-      return allowedHosts.includes(parsed.host);
+      return (
+        ["http:", "https:"].includes(parsed.protocol) &&
+        allowedHosts.includes(parsed.host)
+      );
     } catch {
       return false;
     }
@@ -99,20 +110,23 @@ export interface SamlSpConfig {
   ) => unknown | Promise<unknown>;
 
   /**
-   * Called when logout is completed
+   * Called when the local session is closed: by `/logout`, before the
+   * redirection to the IdP, or by a logout request of the IdP
    * @param req - Express request
    */
   onLogout?: (req: Request) => void | Promise<void>;
 
   /**
-   * Get the current user's name ID for logout
+   * Tell if the user is logged in, when `/logout` is called. The NameID sent to
+   * the IdP is always the one it gave at login
    * @param req - Express request
    * @returns NameID string or null if not logged in
    */
   getNameId?: (req: Request) => string | null;
 
   /**
-   * Get the current user's session index for logout
+   * Unused: the session index given by the IdP at login is sent
+   * @deprecated
    * @param req - Express request
    * @returns Session index string or null
    */
@@ -124,10 +138,10 @@ export interface SamlSpConfig {
   /** Session property name to store user (default: 'user') */
   sessionProperty?: string;
 
-  /** NameID format to request (default: EMAIL) */
+  /** NameID format to request (default: the one of the SP metadata) */
   nameIdFormat?: string;
 
-  /** Authentication context class (default: PasswordProtectedTransport) */
+  /** Authentication context class (default: chosen by the IdP) */
   authnContext?: string;
 
   /** Force authentication even if already logged in at IdP */
@@ -209,6 +223,72 @@ function extractEntityId(metadata: string): string | null {
 }
 
 /**
+ * Convert attributes to an object: a string for a single value, else an array
+ */
+function attributesToObject(
+  attributes: lasso.SamlAttribute[]
+): Record<string, string | string[]> {
+  const values = new Map<string, string[]>();
+  for (const attribute of attributes) {
+    values.set(attribute.name, [
+      ...(values.get(attribute.name) ?? []),
+      ...attribute.values,
+    ]);
+  }
+  // fromEntries() defines own properties, even for "__proto__"
+  return Object.fromEntries(
+    [...values].map(([name, list]) => [name, list.length === 1 ? list[0] : list])
+  );
+}
+
+/**
+ * Send a SAML message through the browser: redirection or auto-submitted form
+ */
+function sendMessage(
+  res: Response,
+  field: "SAMLRequest" | "SAMLResponse",
+  result: lasso.MessageResult,
+  relayState?: string | null
+): void {
+  if (!result.responseBody) {
+    res.redirect(result.responseUrl);
+    return;
+  }
+  const relayStateInput = relayState
+    ? `<input type="hidden" name="RelayState" value="${escapeHtml(relayState)}" />`
+    : "";
+  res.send(`
+    <!DOCTYPE html>
+    <html>
+    <head><title>SAML</title></head>
+    <body onload="document.forms[0].submit()">
+      <noscript><p>JavaScript is disabled. Click the button to continue.</p></noscript>
+      <form method="POST" action="${escapeHtml(result.responseUrl)}">
+        <input type="hidden" name="${field}" value="${escapeHtml(result.responseBody)}" />
+        ${relayStateInput}
+        <noscript><input type="submit" value="Continue" /></noscript>
+      </form>
+    </body>
+    </html>
+  `);
+}
+
+/**
+ * Start a request using HTTP-Redirect, or HTTP-POST if the IdP only supports it
+ */
+function withSupportedMethod<T>(start: (method: lasso.HttpMethod) => T): T {
+  try {
+    return start(lasso.HttpMethod.REDIRECT);
+  } catch (err) {
+    try {
+      return start(lasso.HttpMethod.POST);
+    } catch {
+      throw err;
+    }
+  }
+}
+
+/**
  * Create Express router with SAML SP endpoints
  *
  * @example
@@ -235,8 +315,13 @@ function extractEntityId(metadata: string): string | null {
  * // GET  /saml/login    - Initiate login
  * // POST /saml/acs      - Assertion Consumer Service
  * // GET  /saml/logout   - Initiate logout
- * // POST /saml/slo      - Single Logout Service
+ * // GET  /saml/slo      - Single Logout Service (HTTP-Redirect)
+ * // POST /saml/slo      - Single Logout Service (HTTP-POST)
  * ```
+ *
+ * Use a server-side session store: the SAML session is too big for a cookie.
+ * Responses of the IdP are cross-site POST requests: the session cookie needs
+ * `sameSite: "none"` and `secure: true`.
  */
 export function createSamlSp(config: SamlSpConfig): Router {
   // Lazy import express to avoid requiring it as a dependency
@@ -274,22 +359,45 @@ export function createSamlSp(config: SamlSpConfig): Router {
     ]);
 
     spMetadataXml = spMeta;
-    server = lasso.Server.fromBuffers(spMeta, spKeyPem, spCertPem);
+    const newServer = lasso.Server.fromBuffers(spMeta, spKeyPem, spCertPem);
 
     // Add IdP as provider
     const idpEntityId = config.idpEntityId || extractEntityId(idpMeta);
     if (!idpEntityId) {
       throw new Error("Could not extract IdP entity ID from metadata");
     }
-    server.addProviderFromBuffer(idpEntityId, idpMeta);
+    newServer.addProviderFromBuffer(idpEntityId, idpMeta);
+    server = newServer;
   }
 
   // Ensure server is initialized
   async function ensureInit(): Promise<void> {
     if (!initPromise) {
-      initPromise = initServer();
+      initPromise = initServer().catch((err) => {
+        // Retry at next request
+        initPromise = null;
+        throw err;
+      });
     }
     await initPromise;
+  }
+
+  // Close the local session
+  async function closeSession(req: Request): Promise<void> {
+    try {
+      if (config.onLogout) {
+        await config.onLogout(req);
+      }
+    } finally {
+      // onLogout may have destroyed or replaced the session
+      const session = getSession(req);
+      if (session) {
+        delete session[sessionProperty];
+        delete session.samlNameId;
+        delete session.samlNameIdFormat;
+        delete session.samlSession;
+      }
+    }
   }
 
   // Middleware to ensure initialization
@@ -317,67 +425,46 @@ export function createSamlSp(config: SamlSpConfig): Router {
   router.get("/login", async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!server) {throw new Error("Server not initialized");}
+      const spServer = server;
 
-      const login = new lasso.Login(server);
+      const session = getSession(req);
+      if (!session) {
+        throw new Error("A session middleware is required");
+      }
 
-      // Store RelayState (where to redirect after login)
-      let relayState = (req.query.returnTo as string) || defaultRedirectUrl;
-
+      // Where to redirect after login
+      const returnTo = req.query.returnTo;
       // Security: Validate redirect URL to prevent open redirect
-      if (!isValidRedirectUrl(relayState, allowedRedirectHosts)) {
-        relayState = defaultRedirectUrl;
-      }
+      const relayState =
+        typeof returnTo === "string" &&
+        isValidRedirectUrl(returnTo, allowedRedirectHosts)
+          ? returnTo
+          : defaultRedirectUrl;
 
-      // Initialize authentication request
-      login.initAuthnRequest();
-
-      // Set options
-      if (config.forceAuthn) {
-        // Would set forceAuthn flag if supported
-      }
-
-      // Build the request message
-      const result = login.buildAuthnRequestMsg();
+      const nonce = crypto.randomUUID();
+      const { login, result } = withSupportedMethod((method) => {
+        const login = new lasso.Login(spServer);
+        login.initAuthnRequest(undefined, method);
+        login.setAuthnRequestOptions({
+          forceAuthn: config.forceAuthn,
+          isPassive: config.isPassive,
+          nameIdFormat: config.nameIdFormat,
+          authnContext: config.authnContext,
+        });
+        // Must be set before building the message: it is signed
+        login.relayState = nonce;
+        return { login, result: login.buildAuthnRequestMsg() };
+      });
 
       // Store login state in session for later validation (CSRF protection)
-      const session = (req as RequestWithSession).session;
-      const nonce = crypto.randomUUID();
-      if (session) {
-        session.samlLoginState = {
-          relayState,
-          nonce,
-          timestamp: Date.now(),
-        };
-      }
+      session.samlLoginState = {
+        relayState,
+        nonce,
+        timestamp: Date.now(),
+        login: login.dump(),
+      };
 
-      // Include nonce in RelayState for round-trip validation
-      const statePayload = JSON.stringify({ url: relayState, nonce });
-      const encodedState = Buffer.from(statePayload).toString("base64url");
-
-      // Redirect to IdP
-      if (result.responseUrl) {
-        const separator = result.responseUrl.includes("?") ? "&" : "?";
-        const url = `${result.responseUrl}${separator}RelayState=${encodeURIComponent(encodedState)}`;
-        res.redirect(url);
-      } else {
-        // POST binding - return auto-submit form (with HTML escaping for XSS prevention)
-        // For POST binding, msgUrl contains the IdP URL
-        const postUrl = login.msgUrl || "";
-        res.send(`
-          <!DOCTYPE html>
-          <html>
-          <head><title>SAML Login</title></head>
-          <body onload="document.forms[0].submit()">
-            <noscript><p>JavaScript is disabled. Click the button to continue.</p></noscript>
-            <form method="POST" action="${escapeHtml(postUrl)}">
-              <input type="hidden" name="SAMLRequest" value="${escapeHtml(result.responseBody || "")}" />
-              <input type="hidden" name="RelayState" value="${escapeHtml(encodedState)}" />
-              <noscript><input type="submit" value="Continue" /></noscript>
-            </form>
-          </body>
-          </html>
-        `);
-      }
+      sendMessage(res, "SAMLRequest", result, nonce);
     } catch (err) {
       next(err);
     }
@@ -393,7 +480,7 @@ export function createSamlSp(config: SamlSpConfig): Router {
       if (!server) {throw new Error("Server not initialized");}
 
       const samlResponse = req.body.SAMLResponse;
-      const session = (req as RequestWithSession).session;
+      const session = getSession(req);
 
       if (!samlResponse) {
         res.status(400).send("Missing SAMLResponse");
@@ -407,30 +494,20 @@ export function createSamlSp(config: SamlSpConfig): Router {
         return;
       }
 
-      // Security: Validate nonce from RelayState matches stored nonce
-      const relayStateParam = req.body.RelayState;
-      let relayState = defaultRedirectUrl;
-      if (relayStateParam) {
-        try {
-          const decoded = Buffer.from(relayStateParam, "base64url").toString("utf-8");
-          const parsed = JSON.parse(decoded);
-          if (parsed.nonce !== storedState.nonce) {
-            res.status(400).send("Invalid SAML state: nonce mismatch");
-            return;
-          }
-          relayState = parsed.url || defaultRedirectUrl;
-        } catch {
-          res.status(400).send("Invalid RelayState format");
-          return;
-        }
+      // Security: Validate nonce. It may be missing since some IdPs don't send
+      // RelayState back: the response is then only bound by its InResponseTo
+      const nonce = req.body.RelayState;
+      if (nonce && nonce !== storedState.nonce) {
+        res.status(400).send("Invalid SAML state: nonce mismatch");
+        return;
       }
 
-      // Security: Validate redirect URL
-      if (!isValidRedirectUrl(relayState, allowedRedirectHosts)) {
-        relayState = defaultRedirectUrl;
-      }
+      // Security: a state can be used only once
+      delete session.samlLoginState;
 
-      const login = new lasso.Login(server);
+      // Security: continue the login, to check that the response matches the
+      // request
+      const login = new lasso.Login(server, storedState.login);
 
       // Process the SAML response
       login.processResponseMsg(samlResponse);
@@ -450,40 +527,32 @@ export function createSamlSp(config: SamlSpConfig): Router {
       const samlUser: SamlUser = {
         nameId,
         nameIdFormat,
-        sessionIndex: undefined, // Would extract from assertion if available
-        attributes: {},
+        sessionIndex: login.sessionIndex ?? undefined,
+        attributes: attributesToObject(login.attributes),
       };
 
       // Call onAuth callback
       const user = await config.onAuth(samlUser, req);
 
       // Security: Regenerate session to prevent session fixation
-      if (regenerateSession && session?.regenerate) {
+      if (regenerateSession && typeof session.regenerate === "function") {
         await new Promise<void>((resolve, reject) => {
-          const savedState = {
-            [sessionProperty]: user,
-            samlNameId: nameId,
-            samlNameIdFormat: nameIdFormat,
-          };
-          session.regenerate((err: Error | null) => {
-            if (err) {
-              reject(err);
-            } else {
-              // Restore user data after regeneration
-              Object.assign(session, savedState);
-              resolve();
-            }
-          });
+          session.regenerate((err) => (err ? reject(err) : resolve()));
         });
-      } else if (session) {
-        session[sessionProperty] = user;
-        session.samlNameId = nameId;
-        session.samlNameIdFormat = nameIdFormat;
-        delete session.samlLoginState;
       }
 
+      // regenerate() replaces req.session
+      const newSession = getSession(req);
+      if (!newSession) {
+        throw new Error("Session lost");
+      }
+      newSession[sessionProperty] = user;
+      newSession.samlNameId = nameId;
+      newSession.samlNameIdFormat = nameIdFormat;
+      newSession.samlSession = login.session?.dump() ?? undefined;
+
       // Redirect to original destination
-      res.redirect(relayState);
+      res.redirect(storedState.relayState);
     } catch (err) {
       next(err);
     }
@@ -493,130 +562,100 @@ export function createSamlSp(config: SamlSpConfig): Router {
   router.get("/logout", async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!server) {throw new Error("Server not initialized");}
+      const spServer = server;
 
-      const session = (req as RequestWithSession).session;
-      const nameId = config.getNameId
-        ? config.getNameId(req)
-        : session?.samlNameId;
+      const samlSession = getSession(req)?.samlSession;
+      const loggedIn = !config.getNameId || config.getNameId(req);
 
-      if (!nameId) {
-        // Not logged in via SAML, just redirect
-        if (config.onLogout) {
-          await config.onLogout(req);
-        }
-        if (session) {
-          delete session[sessionProperty];
-        }
+      // The local session is closed even if the IdP never answers
+      await closeSession(req);
+
+      if (!samlSession || !loggedIn) {
         res.redirect(logoutRedirectUrl);
         return;
       }
 
-      const logout = new lasso.Logout(server);
-
-      // Set the identity for logout
-      logout.setNameId(nameId, session?.samlNameIdFormat || lasso.NameIdFormat.UNSPECIFIED);
-
-      // Initialize logout request
-      logout.initRequest();
-
-      // Build the request message
-      const result = logout.buildRequestMsg();
-
-      // Redirect to IdP for logout
-      if (result.responseUrl) {
-        res.redirect(result.responseUrl);
-      } else {
-        // POST binding with HTML escaping for XSS prevention
-        // For POST binding, msgUrl contains the IdP logout URL
-        const postUrl = logout.msgUrl || "";
-        res.send(`
-          <!DOCTYPE html>
-          <html>
-          <head><title>SAML Logout</title></head>
-          <body onload="document.forms[0].submit()">
-            <noscript><p>JavaScript is disabled. Click the button to continue.</p></noscript>
-            <form method="POST" action="${escapeHtml(postUrl)}">
-              <input type="hidden" name="SAMLRequest" value="${escapeHtml(result.responseBody || "")}" />
-              <noscript><input type="submit" value="Continue" /></noscript>
-            </form>
-          </body>
-          </html>
-        `);
+      let result: lasso.MessageResult;
+      try {
+        result = withSupportedMethod((method) => {
+          const logout = new lasso.Logout(spServer);
+          logout.session = lasso.Session.fromDump(samlSession);
+          logout.initRequest(undefined, method);
+          return logout.buildRequestMsg();
+        });
+      } catch {
+        // The IdP has no usable logout service: the logout is only local
+        res.redirect(logoutRedirectUrl);
+        return;
       }
+      sendMessage(res, "SAMLRequest", result);
     } catch (err) {
       next(err);
     }
   });
 
-  // POST /slo - Single Logout Service (receive logout request/response)
+  // Single Logout Service: receive a logout request or response
+  async function handleSlo(
+    req: Request,
+    res: Response,
+    message: { request?: string; response?: string; relayState?: string }
+  ): Promise<void> {
+    if (!server) {throw new Error("Server not initialized");}
+
+    if (message.response) {
+      // Response to our request. Its status doesn't matter, neither its
+      // signature: the local session is already closed
+      res.redirect(logoutRedirectUrl);
+      return;
+    }
+
+    if (!message.request) {
+      res.status(400).send("Missing SAMLRequest or SAMLResponse");
+      return;
+    }
+
+    // Logout request from the IdP
+    const logout = new lasso.Logout(server);
+    logout.processRequestMsg(message.request);
+    if (message.relayState) {
+      logout.relayState = message.relayState;
+    }
+
+    const samlSession = getSession(req)?.samlSession;
+    if (samlSession) {
+      logout.session = lasso.Session.fromDump(samlSession);
+    }
+
+    // Security: the request must match the user of this session
+    let valid = true;
+    try {
+      logout.validateRequest();
+    } catch {
+      // The response will report the failure to the IdP
+      valid = false;
+    }
+    if (valid) {
+      await closeSession(req);
+    }
+
+    sendMessage(res, "SAMLResponse", logout.buildResponseMsg(), message.relayState);
+  }
+
+  const stringOrUndefined = (value: unknown): string | undefined =>
+    typeof value === "string" ? value : undefined;
+
+  // POST /slo - Single Logout Service (HTTP-POST binding)
   router.post("/slo", express.urlencoded({ extended: false }), async (
     req: Request,
     res: Response,
     next: NextFunction
   ) => {
     try {
-      if (!server) {throw new Error("Server not initialized");}
-
-      const samlRequest = req.body.SAMLRequest;
-      const samlResponse = req.body.SAMLResponse;
-      const session = (req as RequestWithSession).session;
-
-      if (samlResponse) {
-        // This is a logout response from IdP
-        const logout = new lasso.Logout(server);
-        logout.processResponseMsg(samlResponse);
-
-        // Clear session
-        if (config.onLogout) {
-          await config.onLogout(req);
-        }
-        if (session) {
-          delete session[sessionProperty];
-          delete session.samlNameId;
-          delete session.samlNameIdFormat;
-        }
-
-        res.redirect(logoutRedirectUrl);
-      } else if (samlRequest) {
-        // This is a logout request from IdP (IdP-initiated logout)
-        const logout = new lasso.Logout(server);
-        logout.processRequestMsg(samlRequest);
-
-        // Clear session
-        if (config.onLogout) {
-          await config.onLogout(req);
-        }
-        if (session) {
-          delete session[sessionProperty];
-          delete session.samlNameId;
-          delete session.samlNameIdFormat;
-        }
-
-        // Build and send logout response
-        const result = logout.buildResponseMsg();
-
-        if (result.responseUrl) {
-          res.redirect(result.responseUrl);
-        } else {
-          // POST binding with HTML escaping for XSS prevention
-          // For POST binding, msgUrl contains the IdP logout URL
-          const postUrl = logout.msgUrl || "";
-          res.send(`
-            <!DOCTYPE html>
-            <html>
-            <head><title>SAML Logout</title></head>
-            <body onload="document.forms[0].submit()">
-              <form method="POST" action="${escapeHtml(postUrl)}">
-                <input type="hidden" name="SAMLResponse" value="${escapeHtml(result.responseBody || "")}" />
-                <noscript><input type="submit" value="Continue" /></noscript>
-              </form>
-            </body>
-            </html>
-          `);
-        }
-      } else {
-        res.status(400).send("Missing SAMLRequest or SAMLResponse");
-      }
+      await handleSlo(req, res, {
+        request: stringOrUndefined(req.body.SAMLRequest),
+        response: stringOrUndefined(req.body.SAMLResponse),
+        relayState: stringOrUndefined(req.body.RelayState),
+      });
     } catch (err) {
       next(err);
     }
@@ -625,46 +664,13 @@ export function createSamlSp(config: SamlSpConfig): Router {
   // GET /slo - Single Logout Service (HTTP-Redirect binding)
   router.get("/slo", async (req: Request, res: Response, next: NextFunction) => {
     try {
-      if (!server) {throw new Error("Server not initialized");}
-
-      const samlRequest = req.query.SAMLRequest as string;
-      const samlResponse = req.query.SAMLResponse as string;
-      const session = (req as RequestWithSession).session;
-
-      if (samlResponse) {
-        // Logout response from IdP
-        const logout = new lasso.Logout(server);
-        logout.processResponseMsg(samlResponse);
-
-        if (config.onLogout) {
-          await config.onLogout(req);
-        }
-        if (session) {
-          delete session[sessionProperty];
-          delete session.samlNameId;
-          delete session.samlNameIdFormat;
-        }
-
-        res.redirect(logoutRedirectUrl);
-      } else if (samlRequest) {
-        // Logout request from IdP
-        const logout = new lasso.Logout(server);
-        logout.processRequestMsg(samlRequest);
-
-        if (config.onLogout) {
-          await config.onLogout(req);
-        }
-        if (session) {
-          delete session[sessionProperty];
-          delete session.samlNameId;
-          delete session.samlNameIdFormat;
-        }
-
-        const result = logout.buildResponseMsg();
-        res.redirect(result.responseUrl || logoutRedirectUrl);
-      } else {
-        res.status(400).send("Missing SAMLRequest or SAMLResponse");
-      }
+      // The signature covers the raw query string
+      const query = req.originalUrl.slice(req.originalUrl.indexOf("?") + 1);
+      await handleSlo(req, res, {
+        request: req.query.SAMLRequest ? query : undefined,
+        response: req.query.SAMLResponse ? query : undefined,
+        relayState: stringOrUndefined(req.query.RelayState),
+      });
     } catch (err) {
       next(err);
     }
@@ -693,7 +699,7 @@ export function requireAuth(options?: {
   const loginUrl = options?.loginUrl || "/saml/login";
 
   return (req: Request, res: Response, next: NextFunction): void => {
-    const session = (req as RequestWithSession).session;
+    const session = getSession(req);
     if (session && session[sessionProperty]) {
       next();
     } else {

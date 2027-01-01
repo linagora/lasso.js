@@ -1,24 +1,26 @@
 /**
  * HTTP methods for SAML message binding
+ * Values are those of Lasso's LassoHttpMethod
  */
 export enum HttpMethod {
-  NONE = 0,
-  GET = 1,
-  POST = 2,
-  REDIRECT = 3,
-  SOAP = 4,
-  ARTIFACT_GET = 5,
-  ARTIFACT_POST = 6,
+  NONE = -1,
+  GET = 2,
+  POST = 3,
+  REDIRECT = 4,
+  SOAP = 5,
+  ARTIFACT_GET = 6,
+  ARTIFACT_POST = 7,
 }
 
 /**
  * Signature methods for SAML messages
+ * Values are those of Lasso's LassoSignatureMethod
  */
 export enum SignatureMethod {
   RSA_SHA1 = 1,
-  RSA_SHA256 = 2,
-  RSA_SHA384 = 3,
-  RSA_SHA512 = 4,
+  RSA_SHA256 = 4,
+  RSA_SHA384 = 6,
+  RSA_SHA512 = 8,
 }
 
 /**
@@ -107,8 +109,24 @@ export interface ProviderInfo {
 export interface SamlAttribute {
   /** Attribute name */
   name: string;
-  /** Attribute name format (optional) */
+  /** Attribute name format (default: basic) */
   nameFormat?: string;
+  /** Human-readable name (optional) */
+  friendlyName?: string;
   /** Attribute values */
   values: string[];
+}
+
+/**
+ * Options of an AuthnRequest
+ */
+export interface AuthnRequestOptions {
+  /** Ask the IdP to authenticate the user again */
+  forceAuthn?: boolean;
+  /** Forbid any interaction with the user */
+  isPassive?: boolean;
+  /** Format of the NameID to return */
+  nameIdFormat?: string;
+  /** Required authentication context class */
+  authnContext?: string;
 }

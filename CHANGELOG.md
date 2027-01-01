@@ -5,6 +5,58 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2027-01-01
+
+### Security
+
+All previous versions are affected:
+
+- **Denial of service**: an invalid SAML message, like any other Lasso error,
+  terminated the Node.js process. Errors are now thrown as JavaScript exceptions
+- **Denial of service**: some XML elements made Lasso abort the process, without
+  any signature. They are now refused
+- **SSO**: assertions which are expired or intended for another provider
+  (audience, recipient) are refused, as well as responses with several assertions
+- **Express**: a response must match the request sent by the same session, and
+  can't be replayed
+- **Express**: `returnTo=/\evil.com` redirected to another site after login
+- **Express**: a logout request must match the user of the session
+
+### Changed
+
+- `HttpMethod` and `SignatureMethod` have the same values as in Lasso.
+  `HttpMethod.REDIRECT` selected HTTP-POST and `HttpMethod.SOAP` selected
+  HTTP-Redirect
+- Assertions expire after 5 minutes by default
+- A Service Provider requires an audience in assertions. Their recipient must be
+  one of the `AssertionConsumerService` URLs of its metadata
+- **Express**: a session middleware is required, with a server-side store
+- **Express**: `/logout` closes the local session before the redirection to the
+  IdP. The `getSessionIndex` option is no longer used
+
+### Fixed
+
+- **SSO**: a Service Provider can register its Identity Provider:
+  `addProvider()` and `addProviderFromBuffer()` take the role of the provider
+  from its metadata
+- **SSO**: `buildResponseMsg()` and `processResponseMsg()` build and read
+  HTTP-POST responses instead of Artifact ones
+- **SSO**: `setNameId()` and `setAttributes()` are no longer ignored
+- **Session**: reading the session after a logout no longer fails
+- **Express**: login with session regeneration, logout, HTTP-Redirect SLO,
+  HTTP-POST binding, and the `forceAuthn`, `isPassive`, `nameIdFormat` and
+  `authnContext` options
+- **Example**: the IdP answers to the request it received
+
+### Added
+
+- `login.attributes`, `login.sessionIndex`, `logout.relayState`
+- `login.dump()` and `new Login(server, dump)` to continue a login in another
+  HTTP request
+- `login.setAuthnRequestOptions()`
+- Lifetime parameter of `login.buildAssertion()`
+- End-to-end tests of SSO, SLO and of the Express middleware
+
 ## [0.3.0] - 2027-01-01
 
 ### Changed

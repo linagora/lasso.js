@@ -34,7 +34,10 @@ Napi::Object Session::NewInstance(Napi::Env env, LassoSession* session) {
   // Create a copy of the session
   if (session) {
     gchar* dump = lasso_session_dump(session);
-    if (dump) {
+    // The dump of an empty session is an empty string, which can't be restored
+    if (dump && *dump == '\0') {
+      g_free(dump);
+    } else if (dump) {
       LassoSession* newSession = lasso_session_new_from_dump(dump);
       g_free(dump);
       // Security: Check if restoration succeeded before assigning

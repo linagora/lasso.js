@@ -80,6 +80,11 @@ not (other platform such as `darwin-x64`, missing or incompatible Lasso, Lasso
 installed outside Homebrew on macOS), lasso.js is compiled from source, which
 requires the [build dependencies](#build-dependencies-compiling-from-source).
 
+## Security
+
+Keep Lasso up to date: versions before 2.9.0 need the fixes of CVE-2025-46404,
+CVE-2025-46705 and CVE-2025-47151, which Linux distributions have backported.
+
 ## Quick Start
 
 ### Initialize Lasso
@@ -117,7 +122,8 @@ server.addProviderFromBuffer(
   fs.readFileSync('sp-metadata.xml')
 );
 
-// Process AuthnRequest
+// Process AuthnRequest. samlRequest is the raw query string for HTTP-Redirect,
+// or the value of the SAMLRequest field for HTTP-POST
 function handleSsoRequest(samlRequest: string, relayState?: string) {
   const login = new Login(server);
 
@@ -127,6 +133,7 @@ function handleSsoRequest(samlRequest: string, relayState?: string) {
 
   // After user authenticates, build the response
   login.setNameId('user@example.com', NameIdFormat.EMAIL);
+  login.setAttributes([{ name: 'mail', values: ['user@example.com'] }]);
   login.buildAssertion(AuthnContext.PASSWORD);
 
   if (relayState) {
@@ -171,17 +178,22 @@ function initiateSso(returnUrl: string) {
   login.relayState = returnUrl;
 
   const result = login.buildAuthnRequestMsg();
-  return result.responseUrl; // Redirect user here
+  return {
+    url: result.responseUrl, // Redirect user here
+    login: login.dump()      // Keep this in the user's session
+  };
 }
 
-// Process SAML Response
-function processSsoResponse(samlResponse: string) {
-  const login = new Login(server);
+// Process SAML Response. The dump is needed to check that the response matches
+// the request (InResponseTo)
+function processSsoResponse(samlResponse: string, loginDump: string) {
+  const login = new Login(server, loginDump);
   login.processResponseMsg(samlResponse);
   login.acceptSso();
 
   return {
     nameId: login.nameId,
+    attributes: login.attributes,
     relayState: login.relayState
   };
 }
@@ -221,18 +233,23 @@ const dump = server.dump();
 ```typescript
 const login = new Login(server);
 
+// Continue a login, in another HTTP request
+const dump = login.dump();
+const login = new Login(server, dump);
+
 // IdP methods
 login.processAuthnRequestMsg(message, method?);
 login.validateRequestMsg();
 login.setNameId(nameId, format?);
 login.setAttributes(attributes);
-login.buildAssertion(authMethod?, authInstant?);
+login.buildAssertion(authMethod?, authInstant?, lifetime?); // 300 seconds by default
 const result = login.buildResponseMsg();
 
 // SP methods
 login.initAuthnRequest(providerId?, method?);
+login.setAuthnRequestOptions({ forceAuthn?, isPassive?, nameIdFormat?, authnContext? });
 const result = login.buildAuthnRequestMsg();
-login.processResponseMsg(message);
+login.processResponseMsg(message); // Checks signature, dates, audience and recipient
 login.acceptSso();
 
 // Properties
@@ -241,6 +258,8 @@ login.session;       // Session object
 login.remoteProviderId;
 login.nameId;
 login.nameIdFormat;
+login.attributes;    // [{ name, nameFormat, friendlyName, values }]
+login.sessionIndex;
 login.relayState;
 ```
 
@@ -261,6 +280,8 @@ const result = logout.buildResponseMsg();
 
 logout.processResponseMsg(message);
 const nextProvider = logout.getNextProviderId();
+
+logout.relayState;
 ```
 
 ### Identity & Session Classes
@@ -333,6 +354,15 @@ app.get('/protected', requireAuth(), (req, res) => {
 
 app.listen(3000);
 ```
+
+Requirements:
+
+- a server-side session store: the SAML session is too big for a cookie
+- a session cookie with `sameSite: 'none'` and `secure: true`: responses of the
+  IdP are cross-site POST requests
+
+Logout requests sent by the IdP using SOAP are not handled by this middleware,
+since they don't come from the user's browser. Use the `Logout` class.
 
 ### Endpoints Created
 
