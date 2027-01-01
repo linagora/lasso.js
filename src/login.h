@@ -60,7 +60,7 @@ class Login : public Napi::ObjectWrap<Login> {
   // Same for the attributes given to setAttributes()
   void ApplyAttributes();
 
-  // Check validity dates and audience of the received assertions
+  // Check validity dates, audience and recipient of the received assertion
   void CheckConditions(Napi::Env env);
 
   // Assertion built or received, NULL if there is none. Must be unreferenced

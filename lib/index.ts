@@ -242,8 +242,8 @@ export interface Login {
   buildAuthnRequestMsg(): MessageResult;
 
   /**
-   * Process a SAML Response (SP). Checks signature, issuer, dates and
-   * audience. InResponseTo is checked only if this object has sent the request,
+   * Process a SAML Response (SP). Checks signature, issuer, dates,
+   * audience and recipient. InResponseTo is checked only if this object has sent the request,
    * directly or through a dump: see dump()
    * @param message - The SAML Response
    */

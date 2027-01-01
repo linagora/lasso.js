@@ -1,5 +1,13 @@
 import { init, Login, NameIdFormat, type Server } from "../dist";
-import { createFederation, fixture, IDP, queryOf } from "./helpers";
+import {
+  audiences,
+  conditions,
+  confirmation,
+  date,
+  responseWith,
+  signedAssertion,
+} from "./forge";
+import { createFederation, fixture, IDP, queryOf, SP } from "./helpers";
 
 describe("Content and validity of assertions", () => {
   let idp: Server;
@@ -129,5 +137,57 @@ describe("Content and validity of assertions", () => {
       new Login(sp, other.dump()).processResponseMsg(response)
     ).toThrow(/Lasso error/);
     expect(() => new Login(sp, "<foo/>")).toThrow();
+  });
+
+  describe("conditions of signed assertions", () => {
+    const B = "https://b.example.com";
+    const C = "https://c.example.com";
+    const valid = conditions(audiences(SP));
+    const unknown = '<saml:Condition xmlns:x="urn:x" x:y="z"></saml:Condition>';
+    const process = (...assertions: string[]): Login => {
+      const login = new Login(sp);
+      login.processResponseMsg(responseWith(...assertions));
+      login.acceptSso();
+      return login;
+    };
+
+    test.each([
+      ["one audience", signedAssertion(valid)],
+      ["several audiences", signedAssertion(conditions(audiences(B, SP)))],
+      ["an indented audience", signedAssertion(conditions(audiences(`\n  ${SP}\n`)))],
+      [
+        "our recipient",
+        signedAssertion(valid, confirmation(` NotOnOrAfter="${date(60)}" Recipient="${SP}/saml/acs"`)),
+      ],
+      ["OneTimeUse", signedAssertion(conditions(audiences(SP) + "<saml:OneTimeUse></saml:OneTimeUse>"))],
+    ])("accepts %s", (_name, assertion) => {
+      expect(process(assertion).nameId).toBe("user");
+    });
+
+    test.each([
+      ["another audience", signedAssertion(conditions(audiences(B))), /audience/],
+      // Lasso ignores this restriction
+      ["several other audiences", signedAssertion(conditions(audiences(B, C))), /audience/],
+      ["a restriction not satisfied", signedAssertion(conditions(audiences(SP) + audiences(B))), /audience/],
+      ["no audience", signedAssertion(conditions("")), /audience/],
+      ["no conditions", signedAssertion(""), /audience/],
+      // Lasso ignores all the conditions
+      ["an unknown condition", signedAssertion(conditions(unknown + audiences(SP))), /unknown condition/],
+      ["expired and unknown conditions", signedAssertion(conditions(unknown, -120)), /expired/],
+      ["an expired assertion", signedAssertion(conditions(audiences(SP), -61)), /expired/],
+      ["an expired confirmation", signedAssertion(valid, confirmation(` NotOnOrAfter="${date(-61)}"`)), /confirmation/],
+      ["an invalid date", signedAssertion(valid, confirmation(' NotOnOrAfter="never"')), /confirmation/],
+      ["another recipient", signedAssertion(valid, confirmation(` Recipient="${B}/acs"`)), /confirmation/],
+      ["another confirmation method", signedAssertion(valid, confirmation("", "holder-of-key")), /confirmation/],
+      ["no confirmation", signedAssertion(valid, ""), /confirmation/],
+    ])("refuses %s", (_name, assertion, error) => {
+      expect(() => process(assertion)).toThrow(error);
+    });
+
+    test("refuses several assertions", () => {
+      expect(() =>
+        process(signedAssertion(valid), signedAssertion(valid, undefined, "b"))
+      ).toThrow(/one assertion/);
+    });
   });
 });
