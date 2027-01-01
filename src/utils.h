@@ -24,6 +24,10 @@ gchar* StringToGChar(const std::string& str);
 bool IsLassoInitialized();
 void SetLassoInitialized(bool initialized);
 
+// Lasso is started by the first init(), and remains usable after shutdown()
+bool IsLassoStarted();
+void SetLassoStarted();
+
 } // namespace lasso_js
 
 #endif // LASSO_UTILS_H

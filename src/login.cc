@@ -127,7 +127,7 @@ Login::Login(const Napi::CallbackInfo& info)
 Login::~Login() {
   // Only cleanup if lasso is still initialized
   // During V8 shutdown, lasso may already be shut down
-  if (login_ && IsLassoInitialized()) {
+  if (login_ && IsLassoStarted()) {
     g_object_unref(login_);
   }
   login_ = nullptr;

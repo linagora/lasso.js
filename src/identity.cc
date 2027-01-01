@@ -63,7 +63,7 @@ Identity::Identity(const Napi::CallbackInfo& info)
 
 Identity::~Identity() {
   // Only cleanup if lasso is still initialized
-  if (identity_ && owns_identity_ && IsLassoInitialized()) {
+  if (identity_ && owns_identity_ && IsLassoStarted()) {
     lasso_identity_destroy(identity_);
   }
   identity_ = nullptr;

@@ -27,17 +27,6 @@
 namespace lasso_js {
 
 /**
- * Environment cleanup hook - called before V8 shuts down
- * This ensures lasso is properly shut down before destructors run
- */
-static void EnvironmentCleanupHook(void* /*arg*/) {
-  if (IsLassoInitialized()) {
-    lasso_shutdown();
-    SetLassoInitialized(false);
-  }
-}
-
-/**
  * Configure libxml2 security settings to prevent XXE attacks
  * This should be called before any XML parsing
  */
@@ -133,14 +122,14 @@ Napi::Value Init(const Napi::CallbackInfo& info) {
   // Security: Configure libxml2 to prevent XXE attacks
   ConfigureXmlSecurity();
 
-  int rc = lasso_init();
-  if (rc != 0) {
-    throw LassoError(env, rc, "lasso_init");
+  if (!IsLassoStarted()) {
+    int rc = lasso_init();
+    if (rc != 0) {
+      throw LassoError(env, rc, "lasso_init");
+    }
+    InstallAbortWorkaround();
+    SetLassoStarted();
   }
-  InstallAbortWorkaround();
-
-  // Register cleanup hook to shut down lasso before V8 terminates
-  napi_add_env_cleanup_hook(env, EnvironmentCleanupHook, nullptr);
 
   SetLassoInitialized(true);
   return Napi::Boolean::New(env, true);
@@ -153,15 +142,9 @@ Napi::Value Init(const Napi::CallbackInfo& info) {
 Napi::Value Shutdown(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  if (!IsLassoInitialized()) {
-    return Napi::Boolean::New(env, true);
-  }
-
-  int rc = lasso_shutdown();
-  if (rc != 0) {
-    throw LassoError(env, rc, "lasso_shutdown");
-  }
-
+  // Don't call lasso_shutdown(): it also cleans up OpenSSL and libxml2. Node.js
+  // may use the same OpenSSL library, its crypto module was then unusable and
+  // init() crashed. The system releases everything when the process exits.
   SetLassoInitialized(false);
   return Napi::Boolean::New(env, true);
 }

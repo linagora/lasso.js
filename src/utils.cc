@@ -4,6 +4,7 @@
 namespace lasso_js {
 
 static bool g_lasso_initialized = false;
+static bool g_lasso_started = false;
 
 bool IsLassoInitialized() {
   return g_lasso_initialized;
@@ -11,6 +12,14 @@ bool IsLassoInitialized() {
 
 void SetLassoInitialized(bool initialized) {
   g_lasso_initialized = initialized;
+}
+
+bool IsLassoStarted() {
+  return g_lasso_started;
+}
+
+void SetLassoStarted() {
+  g_lasso_started = true;
 }
 
 Napi::Error LassoError(Napi::Env env, int rc, const char* context) {
