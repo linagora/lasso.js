@@ -103,6 +103,10 @@ Napi::Value Login::ProcessAuthnRequestMsg(const Napi::CallbackInfo& info) {
     method = static_cast<LassoHttpMethod>(info[1].As<Napi::Number>().Int32Value());
   }
 
+  // Forget the user of a previous request
+  name_id_set_ = false;
+  assertion_built_ = false;
+
   int rc = lasso_login_process_authn_request_msg(login_, message.c_str());
   ThrowIfError(env, rc, "lasso_login_process_authn_request_msg");
 
@@ -152,8 +156,31 @@ Napi::Value Login::BuildAssertion(const Napi::CallbackInfo& info) {
     nullptr  // notOnOrAfter
   );
   ThrowIfError(env, rc, "lasso_login_build_assertion");
+  assertion_built_ = true;
+  ApplyNameId();
 
   return env.Undefined();
+}
+
+/**
+ * lasso_login_build_assertion() ignores the NameID of the profile: it generates
+ * a transient one or leaves the content empty, to be filled by the caller.
+ */
+void Login::ApplyNameId() {
+  if (!name_id_set_ || !assertion_built_) {
+    return;
+  }
+
+  LassoNode* node = lasso_login_get_assertion(login_);
+
+  // NameID is missing when it has been encrypted
+  LassoSaml2Assertion* assertion = LASSO_SAML2_ASSERTION(node);
+  if (assertion->Subject && assertion->Subject->NameID) {
+    g_object_unref(assertion->Subject->NameID);
+    assertion->Subject->NameID =
+      LASSO_SAML2_NAME_ID(g_object_ref(LASSO_PROFILE(login_)->nameIdentifier));
+  }
+  g_object_unref(node);
 }
 
 /**
@@ -163,8 +190,9 @@ Napi::Value Login::BuildAssertion(const Napi::CallbackInfo& info) {
 Napi::Value Login::BuildResponseMsg(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 
-  int rc = lasso_login_build_response_msg(login_, nullptr);
-  ThrowIfError(env, rc, "lasso_login_build_response_msg");
+  // Not lasso_login_build_response_msg(), which answers to an ArtifactResolve
+  int rc = lasso_login_build_authn_response_msg(login_);
+  ThrowIfError(env, rc, "lasso_login_build_authn_response_msg");
 
   Napi::Object result = Napi::Object::New(env);
 
@@ -250,9 +278,10 @@ Napi::Value Login::ProcessResponseMsg(const Napi::CallbackInfo& info) {
   std::string message = info[0].As<Napi::String>().Utf8Value();
 
   gchar* msg = g_strdup(message.c_str());
-  int rc = lasso_login_process_response_msg(login_, msg);
+  // Not lasso_login_process_response_msg(), which expects an ArtifactResponse
+  int rc = lasso_login_process_authn_response_msg(login_, msg);
   g_free(msg);
-  ThrowIfError(env, rc, "lasso_login_process_response_msg");
+  ThrowIfError(env, rc, "lasso_login_process_authn_response_msg");
 
   return env.Undefined();
 }
@@ -303,9 +332,11 @@ Napi::Value Login::SetNameId(const Napi::CallbackInfo& info) {
   // Set on the profile
   LassoProfile* profile = LASSO_PROFILE(login_);
   if (profile->nameIdentifier) {
-    lasso_node_destroy(LASSO_NODE(profile->nameIdentifier));
+    g_object_unref(profile->nameIdentifier);
   }
   profile->nameIdentifier = LASSO_NODE(nameIdObj);
+  name_id_set_ = true;
+  ApplyNameId();
 
   return env.Undefined();
 }

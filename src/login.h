@@ -47,7 +47,12 @@ class Login : public Napi::ObjectWrap<Login> {
   Napi::Value GetMsgUrl(const Napi::CallbackInfo& info);
   Napi::Value GetMsgBody(const Napi::CallbackInfo& info);
 
+  // Copy the NameID given to setNameId() into the assertion, if both exist
+  void ApplyNameId();
+
   LassoLogin* login_;
+  bool name_id_set_ = false;
+  bool assertion_built_ = false;
   Napi::ObjectReference server_ref_;
 };
 

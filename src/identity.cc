@@ -31,7 +31,10 @@ Napi::Object Identity::NewInstance(Napi::Env env, LassoIdentity* identity) {
   // Create a copy of the identity
   if (identity) {
     gchar* dump = lasso_identity_dump(identity);
-    if (dump) {
+    // The dump of an empty identity is an empty string, which can't be restored
+    if (dump && *dump == '\0') {
+      g_free(dump);
+    } else if (dump) {
       LassoIdentity* newIdentity = lasso_identity_new_from_dump(dump);
       g_free(dump);
       // Security: Check if restoration succeeded before assigning

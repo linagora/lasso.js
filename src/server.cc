@@ -9,6 +9,37 @@ static const size_t MAX_METADATA_SIZE = 10 * 1024 * 1024; // 10 MB
 
 Napi::FunctionReference Server::constructor;
 
+/**
+ * Find the role to give to a provider from the descriptors of its metadata
+ *
+ * Lasso refuses a role which isn't described in metadata, and stores it as is:
+ * it must be exactly one of SP or IdP. When metadata describes both, the
+ * provider gets the role complementary to the one of this server.
+ *
+ * @param provider - Provider loaded from metadata, NULL if loading failed.
+ *                   This function takes ownership of it.
+ */
+static LassoProviderRole ChooseProviderRole(LassoServer* server, LassoProvider* provider) {
+  if (!provider) {
+    // Invalid metadata: lasso_server_add_provider*() will report the error
+    return LASSO_PROVIDER_ROLE_SP;
+  }
+
+  int roles = lasso_provider_get_roles(provider);
+  g_object_unref(provider);
+
+  if (!(roles & LASSO_PROVIDER_ROLE_IDP)) {
+    return LASSO_PROVIDER_ROLE_SP;
+  }
+  if (!(roles & LASSO_PROVIDER_ROLE_SP)) {
+    return LASSO_PROVIDER_ROLE_IDP;
+  }
+
+  int serverRoles = lasso_provider_get_roles(LASSO_PROVIDER(server));
+  return (serverRoles & LASSO_PROVIDER_ROLE_IDP) ? LASSO_PROVIDER_ROLE_SP
+                                                 : LASSO_PROVIDER_ROLE_IDP;
+}
+
 Napi::Object Server::Init(Napi::Env env, Napi::Object exports) {
   Napi::Function func = DefineClass(env, "Server", {
     // Static methods
@@ -180,9 +211,14 @@ Napi::Value Server::AddProvider(const Napi::CallbackInfo& info) {
     caCert = info[3].As<Napi::String>().Utf8Value();
   }
 
+  LassoProviderRole role = ChooseProviderRole(
+    server_,
+    lasso_provider_new(LASSO_PROVIDER_ROLE_ANY, metadataPath.c_str(), nullptr, nullptr)
+  );
+
   int rc = lasso_server_add_provider(
     server_,
-    LASSO_PROVIDER_ROLE_SP, // Default to SP, will be determined by metadata
+    role,
     metadataPath.c_str(),
     publicKey.empty() ? nullptr : publicKey.c_str(),
     caCert.empty() ? nullptr : caCert.c_str()
@@ -233,9 +269,14 @@ Napi::Value Server::AddProviderFromBuffer(const Napi::CallbackInfo& info) {
     publicKey = info[2].As<Napi::String>().Utf8Value();
   }
 
+  LassoProviderRole role = ChooseProviderRole(
+    server_,
+    lasso_provider_new_from_buffer(LASSO_PROVIDER_ROLE_ANY, metadata.c_str(), nullptr, nullptr)
+  );
+
   int rc = lasso_server_add_provider_from_buffer(
     server_,
-    LASSO_PROVIDER_ROLE_SP, // Default to SP
+    role,
     metadata.c_str(),
     publicKey.empty() ? nullptr : publicKey.c_str(),
     nullptr // CA cert
