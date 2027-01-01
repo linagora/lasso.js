@@ -221,6 +221,9 @@ const server = Server.fromDump(dumpString);
 server.addProvider(providerId, metadataPath, publicKeyPath?, caCertPath?);
 server.addProviderFromBuffer(providerId, metadata, publicKey?);
 
+// Algorithm of signatures, RSA-SHA1 by default
+server.signatureMethod = SignatureMethod.RSA_SHA256;
+
 // Get provider info
 const provider = server.getProvider(providerId);
 
@@ -275,6 +278,11 @@ logout.initRequest(providerId?, method?);
 const result = logout.buildRequestMsg();
 
 logout.processRequestMsg(message, method?);
+// Find the session to end from the request, e.g. with SOAP: there is no cookie
+logout.nameId;
+logout.nameIdFormat;
+logout.sessionIndexes; // [] when the request ends all the sessions of the NameID
+logout.session = session;
 logout.validateRequest();
 const result = logout.buildResponseMsg();
 

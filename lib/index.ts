@@ -80,6 +80,7 @@ import type {
   NameIdFormatType,
   ProviderInfo,
   SamlAttribute,
+  SignatureMethod,
 } from "./types";
 
 // Server class interface
@@ -100,6 +101,11 @@ interface ServerConstructor {
 export interface Server {
   /** Entity ID of this server */
   readonly entityId: string;
+  /**
+   * Algorithm used to sign messages and assertions. Lasso's default is
+   * RSA-SHA1, which many providers refuse. Kept by dump()
+   */
+  signatureMethod: SignatureMethod;
 
   /**
    * Add a provider from metadata file
@@ -275,6 +281,15 @@ export interface Logout {
   identity: Identity | null;
   /** Session object */
   session: Session | null;
+  /** NameID of the received request, null until processRequestMsg() accepts one */
+  readonly nameId: string | null;
+  /** Format of this NameID */
+  readonly nameIdFormat: string | null;
+  /**
+   * Session indexes of the received request. When a request has none, it ends
+   * all the sessions of its NameID
+   */
+  readonly sessionIndexes: string[];
   /** RelayState value */
   relayState: string | null;
   /** Message URL after building */
