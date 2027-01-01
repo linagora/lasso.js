@@ -78,7 +78,7 @@ Server::Server(const Napi::CallbackInfo& info)
 
 Server::~Server() {
   // Only cleanup if lasso is still initialized
-  if (server_ && owns_server_ && IsLassoInitialized()) {
+  if (server_ && owns_server_ && IsLassoStarted()) {
     g_object_unref(server_);
   }
   server_ = nullptr;

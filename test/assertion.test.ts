@@ -85,7 +85,9 @@ describe("Content and validity of assertions", () => {
     const login = new Login(idp);
     const invalid: unknown[] = [[{}], [null], [{ name: "a" }], [{ name: "a", values: [1] }]];
     for (const value of invalid) {
-      expect(() => login.setAttributes(value as never)).toThrow(TypeError);
+      expect(() => login.setAttributes(value as never)).toThrow(
+        expect.objectContaining({ name: "TypeError" })
+      );
     }
   });
 
@@ -104,7 +106,9 @@ describe("Content and validity of assertions", () => {
     expect(xml).toContain('AuthnInstant="2027-01-01T00:00:00Z"');
     expect(() =>
       new Login(idp).buildAssertion(undefined, undefined, -1)
-    ).toThrow(RangeError);
+    ).toThrow(
+        expect.objectContaining({ name: "RangeError" })
+      );
   });
 
   test("an assertion for another audience is refused", () => {

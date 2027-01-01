@@ -50,8 +50,8 @@ export function init(): boolean {
 }
 
 /**
- * Shutdown Lasso library
- * Should be called when done using Lasso
+ * Mark Lasso as not initialized
+ * Lasso really stops when the process exits: it shares OpenSSL with Node.js
  */
 export function shutdown(): boolean {
   return binding.shutdown();

@@ -66,7 +66,7 @@ Session::Session(const Napi::CallbackInfo& info)
 
 Session::~Session() {
   // Only cleanup if lasso is still initialized
-  if (session_ && owns_session_ && IsLassoInitialized()) {
+  if (session_ && owns_session_ && IsLassoStarted()) {
     lasso_session_destroy(session_);
   }
   session_ = nullptr;

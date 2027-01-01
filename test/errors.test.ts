@@ -1,7 +1,18 @@
+import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import * as zlib from "zlib";
-import { init, Identity, Login, Logout, Server, Session } from "../dist";
+import {
+  init,
+  Identity,
+  isInitialized,
+  Login,
+  Logout,
+  Server,
+  Session,
+  shutdown,
+} from "../dist";
+import { createFederation, sso } from "./helpers";
 
 const fixture = (name: string): string =>
   fs.readFileSync(path.join(__dirname, "fixtures", name), "utf-8");
@@ -56,7 +67,9 @@ describe("Native errors", () => {
     const login = new Login(server);
     expect(() =>
       login.processAuthnRequestMsg(undefined as unknown as string)
-    ).toThrow(TypeError);
+    ).toThrow(
+        expect.objectContaining({ name: "TypeError" })
+      );
     expect(() => new Login(undefined as unknown as Server)).toThrow();
   });
 
@@ -159,5 +172,18 @@ describe("Native errors", () => {
       logout.processRequestMsg(Buffer.from(xml).toString("base64"))
     ).toThrow(/Lasso error/);
     expect(() => logout.validateRequest()).toThrow(/No valid LogoutRequest/);
+  });
+
+  // shutdown() stopped OpenSSL, which may be shared with Node.js
+  test("init() and Node.js crypto work after shutdown()", () => {
+    shutdown();
+    expect(isInitialized()).toBe(false);
+    expect(crypto.createHash("sha256").update("a").digest("hex")).toMatch(/^ca978112/);
+    init();
+    shutdown();
+    init();
+    expect(isInitialized()).toBe(true);
+    const { idp, sp } = createFederation();
+    expect(sso(idp, sp).spLogin.nameId).toBe("user@example.com");
   });
 });

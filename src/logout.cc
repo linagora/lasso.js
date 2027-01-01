@@ -62,7 +62,7 @@ Logout::Logout(const Napi::CallbackInfo& info)
 Logout::~Logout() {
   // Only cleanup if lasso is still initialized
   // During V8 shutdown, lasso may already be shut down
-  if (logout_ && IsLassoInitialized()) {
+  if (logout_ && IsLassoStarted()) {
     g_object_unref(logout_);
   }
   logout_ = nullptr;
