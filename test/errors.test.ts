@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import * as zlib from "zlib";
 import { init, Identity, Login, Logout, Server, Session } from "../dist";
 
 const fixture = (name: string): string =>
@@ -57,5 +58,106 @@ describe("Native errors", () => {
       login.processAuthnRequestMsg(undefined as unknown as string)
     ).toThrow(TypeError);
     expect(() => new Login(undefined as unknown as Server)).toThrow();
+  });
+
+  // Lasso itself calls abort() when it reads these messages
+  describe("malformed LogoutRequest", () => {
+    const logoutRequest = (ids: string): string =>
+      `<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
+        xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_1" Version="2.0"
+        IssueInstant="2027-01-01T00:00:00Z"
+        ><saml:Issuer>https://sp.example.com</saml:Issuer>${ids}</samlp:LogoutRequest>`;
+    const nameId = "<saml:NameID>user</saml:NameID>";
+
+    test.each([
+      ["without NameID", logoutRequest("")],
+      ["with a BaseID", logoutRequest("<saml:BaseID/>")],
+      ["with two NameID", logoutRequest(nameId + nameId)],
+      ["replaced by another document", "<foo/>"],
+    ])("%s", (_name, xml) => {
+      const base64 = Buffer.from(xml).toString("base64");
+      const query = `SAMLRequest=${encodeURIComponent(
+        zlib.deflateRawSync(xml).toString("base64")
+      )}`;
+      const soap = `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>${xml}</s:Body></s:Envelope>`;
+      for (const message of [base64, query, soap]) {
+        expect(() => new Logout(server).processRequestMsg(message)).toThrow(
+          /Lasso error/
+        );
+      }
+    });
+
+    // Each level was read twice
+    test("nested requests don't take an exponential time", () => {
+      let xml = nameId;
+      for (let i = 0; i < 50; i++) {
+        xml = `<saml:NameID xsi:type="lasso:LassoSession"><saml:Assertion RemoteProviderID="a"><samlp:LogoutRequest>${xml}</samlp:LogoutRequest></saml:Assertion></saml:NameID>`;
+      }
+      const message = logoutRequest(xml).replace(
+        " ID=",
+        ` xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xmlns:lasso="http://www.entrouvert.org/namespaces/lasso/0.0" ID=`
+      );
+      const start = Date.now();
+      try {
+        new Logout(server).processRequestMsg(
+          Buffer.from(message).toString("base64")
+        );
+      } catch {
+        // Accepted or not, only the time matters
+      }
+      expect(Date.now() - start).toBeLessThan(2000);
+    });
+  });
+
+  // Same problem with other classes, which can be read from any message
+  describe("elements which made Lasso abort", () => {
+    const ns = `xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
+      xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:lasso="http://www.entrouvert.org/namespaces/lasso/0.0"
+      xmlns:ecp="urn:oasis:names:tc:SAML:2.0:profiles:SSO:ecp"
+      xmlns:paos="urn:liberty:paos:2003-08"
+      ID="_1" Version="2.0" IssueInstant="2027-01-01T00:00:00Z"`;
+    const issuer = "<saml:Issuer>https://sp.example.com</saml:Issuer>";
+    const subject = (xml: string): string =>
+      `<saml:Subject><saml:SubjectConfirmation Method="a"><saml:SubjectConfirmationData>${xml}</saml:SubjectConfirmationData></saml:SubjectConfirmation></saml:Subject>`;
+    const ignoreErrors = (fn: () => void): void => {
+      try {
+        fn();
+      } catch (err) {
+        expect((err as Error).message).toMatch(/Lasso error/);
+      }
+    };
+
+    test.each([
+      "samlp:ManageNameIDRequest",
+      "ecp:Request",
+      "ecp:Response",
+      "ecp:RelayState",
+      "paos:Request",
+      "paos:Response",
+      "samlp:LogoutRequest",
+    ])("%s", (name) => {
+      const element = `<${name}/>`;
+      const authnRequest = `<samlp:AuthnRequest ${ns}>${issuer}${subject(element)}</samlp:AuthnRequest>`;
+      const response = `<samlp:Response ${ns}>${issuer}<samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><saml:Assertion>${issuer}${subject(element)}<saml:AttributeStatement><saml:Attribute Name="a"><saml:AttributeValue>${element}</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>`;
+      const type = name.replace(":", "").replace(/^s/, "S").replace("amlp", "amlp2");
+      const logoutRequest = `<samlp:LogoutRequest ${ns}>${issuer}<saml:NameID xsi:type="lasso:Lasso${type[0].toUpperCase()}${type.slice(1)}"/></samlp:LogoutRequest>`;
+      const base64 = (xml: string): string => Buffer.from(xml).toString("base64");
+
+      ignoreErrors(() => new Login(server).processAuthnRequestMsg(base64(authnRequest)));
+      ignoreErrors(() => new Login(server).processResponseMsg(base64(response)));
+      ignoreErrors(() => new Logout(server).processRequestMsg(base64(logoutRequest)));
+    });
+  });
+
+  test("validateRequest() without a valid request throws", () => {
+    const xml = `<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_1"><saml:NameID>a</saml:NameID></samlp:LogoutRequest>`;
+    const logout = new Logout(server);
+    expect(() =>
+      logout.processRequestMsg(Buffer.from(xml).toString("base64"))
+    ).toThrow(/Lasso error/);
+    expect(() => logout.validateRequest()).toThrow(/No valid LogoutRequest/);
   });
 });

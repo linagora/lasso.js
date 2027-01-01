@@ -1,4 +1,5 @@
 #include "logout.h"
+#include <lasso/xml/saml-2.0/samlp2_logout_request.h>
 #include "identity.h"
 #include "session.h"
 #include "utils.h"
@@ -146,6 +147,14 @@ Napi::Value Logout::ProcessRequestMsg(const Napi::CallbackInfo& info) {
  */
 Napi::Value Logout::ValidateRequest(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
+
+  // Lasso reads the issuer without checking that there is one
+  LassoNode* request = LASSO_PROFILE(logout_)->request;
+  if (!request || (LASSO_IS_SAMLP2_LOGOUT_REQUEST(request) &&
+      (!LASSO_SAMLP2_REQUEST_ABSTRACT(request)->Issuer ||
+       !LASSO_SAMLP2_REQUEST_ABSTRACT(request)->Issuer->content))) {
+    throw Napi::Error::New(env, "No valid LogoutRequest to validate");
+  }
 
   int rc = lasso_logout_validate_request(logout_);
   ThrowIfError(env, rc, "lasso_logout_validate_request");
