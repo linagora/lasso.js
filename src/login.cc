@@ -410,35 +410,151 @@ Napi::Value Login::ProcessResponseMsg(const Napi::CallbackInfo& info) {
   return env.Undefined();
 }
 
+static bool IsSamlElement(const xmlNode* node, const char* name) {
+  return node->type == XML_ELEMENT_NODE && node->ns && node->ns->href &&
+    strcmp(reinterpret_cast<const char*>(node->ns->href),
+           LASSO_SAML2_ASSERTION_HREF) == 0 &&
+    strcmp(reinterpret_cast<const char*>(node->name), name) == 0;
+}
+
+static bool GetAttribute(xmlNode* node, const char* name, std::string& value) {
+  xmlChar* content = xmlGetNoNsProp(node, BAD_CAST name);
+  if (!content) {
+    return false;
+  }
+  value = reinterpret_cast<const char*>(content);
+  xmlFree(content);
+  return true;
+}
+
+// Check NotBefore and NotOnOrAfter, if they exist
+static bool IsInTime(xmlNode* node, time_t now) {
+  std::string value;
+  if (GetAttribute(node, "NotBefore", value)) {
+    time_t start = ParseDate(value.c_str());
+    if (start == -1 || now < start - CLOCK_SKEW) {
+      return false;
+    }
+  }
+  if (GetAttribute(node, "NotOnOrAfter", value)) {
+    time_t end = ParseDate(value.c_str());
+    if (end == -1 || now >= end + CLOCK_SKEW) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool HasAudience(const xmlNode* restriction, const char* entityId) {
+  for (xmlNode* node = restriction->children; node; node = node->next) {
+    if (IsSamlElement(node, "Audience")) {
+      xmlChar* content = xmlNodeGetContent(node);
+      // Some IdPs indent their messages
+      gchar* audience = g_strstrip(g_strdup(reinterpret_cast<const char*>(content)));
+      bool found = g_strcmp0(audience, entityId) == 0;
+      g_free(audience);
+      xmlFree(content);
+      if (found) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Is this URL one of the AssertionConsumerService of this SP?
+static bool IsConsumerUrl(LassoProvider* provider, const std::string& url) {
+  static const char PREFIX[] = "AssertionConsumerService ";
+  bool found = false;
+  GList* keys = lasso_provider_get_metadata_keys_for_role(provider, LASSO_PROVIDER_ROLE_SP);
+  for (GList* k = keys; k && !found; k = k->next) {
+    const char* key = static_cast<const char*>(k->data);
+    if (!g_str_has_prefix(key, PREFIX)) {
+      continue;
+    }
+    // This list belongs to the provider
+    for (GList* v = lasso_provider_get_metadata_list_for_role(
+           provider, LASSO_PROVIDER_ROLE_SP, key); v; v = v->next) {
+      if (url == static_cast<const char*>(v->data)) {
+        found = true;
+      }
+    }
+  }
+  g_list_free_full(keys, g_free);
+  return found;
+}
+
 /**
  * Lasso checks signatures, issuer and InResponseTo, but lets the caller check
- * that assertions are still valid and intended for this SP.
+ * that the assertion is still valid and intended for this SP.
+ *
+ * This reads the XML and not the Lasso objects: Lasso silently ignores the
+ * elements that it doesn't understand, such as an AudienceRestriction with
+ * several audiences. Anything unknown must be refused here.
  */
 void Login::CheckConditions(Napi::Env env) {
   LassoProfile* profile = LASSO_PROFILE(login_);
-  const char* entityId = LASSO_PROVIDER(profile->server)->ProviderID;
+  LassoProvider* provider = LASSO_PROVIDER(profile->server);
   time_t now = time(nullptr);
 
-  for (GList* l = LASSO_SAMLP2_RESPONSE(profile->response)->Assertion; l; l = l->next) {
-    LassoSaml2Assertion* assertion = LASSO_SAML2_ASSERTION(l->data);
+  // Lasso reads the user in the last one, but keeps the first one in session
+  GList* assertions = LASSO_SAMLP2_RESPONSE(profile->response)->Assertion;
+  if (!assertions || assertions->next) {
+    throw Napi::Error::New(env, "The response must contain one assertion");
+  }
+  xmlNode* assertion = lasso_node_get_original_xmlnode(LASSO_NODE(assertions->data));
+  if (!assertion) {
+    throw Napi::Error::New(env, "Unable to check the conditions of the assertion");
+  }
 
-    if (lasso_saml2_assertion_validate_time_checks(assertion, CLOCK_SKEW, now)
-        != LASSO_SAML2_ASSERTION_VALID) {
-      throw Napi::Error::New(env, "The assertion is expired or not yet valid");
-    }
-    if (lasso_saml2_assertion_validate_audience(assertion, entityId)
-        != LASSO_SAML2_ASSERTION_VALID) {
-      throw Napi::Error::New(env, "The assertion is intended for another audience");
-    }
+  bool restricted = false;
+  bool confirmed = false;
 
-    LassoSaml2SubjectConfirmationData* data =
-      lasso_saml2_assertion_get_subject_confirmation_data(assertion, FALSE);
-    if (data && data->NotOnOrAfter) {
-      time_t end = ParseDate(data->NotOnOrAfter);
-      if (end == -1 || now >= end + CLOCK_SKEW) {
-        throw Napi::Error::New(env, "The subject confirmation is expired");
+  for (xmlNode* node = assertion->children; node; node = node->next) {
+    if (IsSamlElement(node, "Conditions")) {
+      if (!IsInTime(node, now)) {
+        throw Napi::Error::New(env, "The assertion is expired or not yet valid");
+      }
+      for (xmlNode* condition = node->children; condition; condition = condition->next) {
+        if (condition->type != XML_ELEMENT_NODE ||
+            IsSamlElement(condition, "OneTimeUse") ||
+            IsSamlElement(condition, "ProxyRestriction")) {
+          continue;
+        }
+        if (!IsSamlElement(condition, "AudienceRestriction")) {
+          throw Napi::Error::New(env, "The assertion has an unknown condition");
+        }
+        // All the restrictions must be satisfied
+        if (!HasAudience(condition, provider->ProviderID)) {
+          throw Napi::Error::New(env, "The assertion is intended for another audience");
+        }
+        restricted = true;
+      }
+    } else if (IsSamlElement(node, "Subject")) {
+      for (xmlNode* item = node->children; item; item = item->next) {
+        std::string method;
+        if (!IsSamlElement(item, "SubjectConfirmation") ||
+            !GetAttribute(item, "Method", method) ||
+            method != LASSO_SAML2_CONFIRMATION_METHOD_BEARER) {
+          continue;
+        }
+        for (xmlNode* data = item->children; data; data = data->next) {
+          std::string recipient;
+          if (IsSamlElement(data, "SubjectConfirmationData") && IsInTime(data, now) &&
+              (!GetAttribute(data, "Recipient", recipient) ||
+               IsConsumerUrl(provider, recipient))) {
+            confirmed = true;
+          }
+        }
       }
     }
+  }
+
+  if (!restricted) {
+    throw Napi::Error::New(env, "The assertion has no audience");
+  }
+  if (!confirmed) {
+    throw Napi::Error::New(env, "The assertion has no valid bearer confirmation for this provider");
   }
 }
 

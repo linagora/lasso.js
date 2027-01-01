@@ -80,6 +80,11 @@ not (other platform such as `darwin-x64`, missing or incompatible Lasso, Lasso
 installed outside Homebrew on macOS), lasso.js is compiled from source, which
 requires the [build dependencies](#build-dependencies-compiling-from-source).
 
+## Security
+
+Keep Lasso up to date: versions before 2.9.0 need the fixes of CVE-2025-46404,
+CVE-2025-46705 and CVE-2025-47151, which Linux distributions have backported.
+
 ## Quick Start
 
 ### Initialize Lasso
@@ -244,7 +249,7 @@ const result = login.buildResponseMsg();
 login.initAuthnRequest(providerId?, method?);
 login.setAuthnRequestOptions({ forceAuthn?, isPassive?, nameIdFormat?, authnContext? });
 const result = login.buildAuthnRequestMsg();
-login.processResponseMsg(message); // Checks signature, dates and audience
+login.processResponseMsg(message); // Checks signature, dates, audience and recipient
 login.acceptSso();
 
 // Properties

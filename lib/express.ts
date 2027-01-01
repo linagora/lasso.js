@@ -341,7 +341,6 @@ export function createSamlSp(config: SamlSpConfig): Router {
   // Server instance (initialized lazily)
   let server: lasso.Server | null = null;
   let spMetadataXml: string | null = null;
-  let idpSupportsLogout = false;
   let initPromise: Promise<void> | null = null;
 
   // Initialize server
@@ -360,7 +359,6 @@ export function createSamlSp(config: SamlSpConfig): Router {
     ]);
 
     spMetadataXml = spMeta;
-    idpSupportsLogout = idpMeta.includes("SingleLogoutService");
     const newServer = lasso.Server.fromBuffers(spMeta, spKeyPem, spCertPem);
 
     // Add IdP as provider
@@ -386,16 +384,19 @@ export function createSamlSp(config: SamlSpConfig): Router {
 
   // Close the local session
   async function closeSession(req: Request): Promise<void> {
-    if (config.onLogout) {
-      await config.onLogout(req);
-    }
-    // onLogout may have destroyed or replaced the session
-    const session = getSession(req);
-    if (session) {
-      delete session[sessionProperty];
-      delete session.samlNameId;
-      delete session.samlNameIdFormat;
-      delete session.samlSession;
+    try {
+      if (config.onLogout) {
+        await config.onLogout(req);
+      }
+    } finally {
+      // onLogout may have destroyed or replaced the session
+      const session = getSession(req);
+      if (session) {
+        delete session[sessionProperty];
+        delete session.samlNameId;
+        delete session.samlNameIdFormat;
+        delete session.samlSession;
+      }
     }
   }
 
@@ -569,17 +570,24 @@ export function createSamlSp(config: SamlSpConfig): Router {
       // The local session is closed even if the IdP never answers
       await closeSession(req);
 
-      if (!samlSession || !loggedIn || !idpSupportsLogout) {
+      if (!samlSession || !loggedIn) {
         res.redirect(logoutRedirectUrl);
         return;
       }
 
-      const result = withSupportedMethod((method) => {
-        const logout = new lasso.Logout(spServer);
-        logout.session = lasso.Session.fromDump(samlSession);
-        logout.initRequest(undefined, method);
-        return logout.buildRequestMsg();
-      });
+      let result: lasso.MessageResult;
+      try {
+        result = withSupportedMethod((method) => {
+          const logout = new lasso.Logout(spServer);
+          logout.session = lasso.Session.fromDump(samlSession);
+          logout.initRequest(undefined, method);
+          return logout.buildRequestMsg();
+        });
+      } catch {
+        // The IdP has no usable logout service: the logout is only local
+        res.redirect(logoutRedirectUrl);
+        return;
+      }
       sendMessage(res, "SAMLRequest", result);
     } catch (err) {
       next(err);
@@ -595,9 +603,8 @@ export function createSamlSp(config: SamlSpConfig): Router {
     if (!server) {throw new Error("Server not initialized");}
 
     if (message.response) {
-      // Response to our request: the local session is already closed
-      const logout = new lasso.Logout(server);
-      logout.processResponseMsg(message.response);
+      // Response to our request. Its status doesn't matter, neither its
+      // signature: the local session is already closed
       res.redirect(logoutRedirectUrl);
       return;
     }

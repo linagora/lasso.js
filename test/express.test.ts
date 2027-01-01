@@ -339,12 +339,23 @@ describe("Express middleware", () => {
     });
   });
 
-  test("logout without SLO service at the IdP is only local", async () => {
+  test("the session is closed even if onLogout fails", async () => {
     const browser = await start({
-      idpMetadata: fixture("idp-metadata.xml").replace(
-        /<SingleLogoutService[^>]*\/>/g,
-        ""
-      ),
+      onLogout: () => {
+        throw new Error("failure");
+      },
+    });
+    await signIn(browser);
+    expect((await browser.request("/saml/logout")).status).toBe(500);
+    expect((await browser.request("/private")).status).toBe(302);
+  });
+
+  test.each([
+    ["without", /<SingleLogoutService[^>]*\/>/g],
+    ["with only a SOAP", /<SingleLogoutService[^>]*HTTP-[^>]*\/>/g],
+  ])("logout %s SLO service at the IdP is only local", async (_name, removed) => {
+    const browser = await start({
+      idpMetadata: fixture("idp-metadata.xml").replace(removed, ""),
     });
     await signIn(browser);
     expect((await browser.request("/saml/logout")).location).toBe("/");
