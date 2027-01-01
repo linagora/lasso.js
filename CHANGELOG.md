@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Node.js**: require Node.js 22 or later (`engines.node` raised from
-  `>=18.0.0` to `>=22.0.0`); tests now run on Node.js 22 and 24 with vitest
+  `>=18.0.0` to `>=22.0.0`); tests now run on Node.js 22, 24 and 26 with vitest
 - **Prebuilds**: `linux-x64` is now built in the same Debian 12 (bookworm)
   container as `linux-arm64`, so both Linux binaries target Lasso 2.8.1
   (previously Lasso 2.8.2 for x64)
