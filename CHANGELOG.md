@@ -28,6 +28,8 @@ All previous versions are affected:
   `HttpMethod.REDIRECT` selected HTTP-POST and `HttpMethod.SOAP` selected
   HTTP-Redirect
 - Assertions expire after 5 minutes by default
+- A Service Provider requires an audience in assertions. Their recipient must be
+  one of the `AssertionConsumerService` URLs of its metadata
 - **Express**: a session middleware is required, with a server-side store
 - **Express**: `/logout` closes the local session before the redirection to the
   IdP. The `getSessionIndex` option is no longer used
