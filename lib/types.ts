@@ -1,24 +1,26 @@
 /**
  * HTTP methods for SAML message binding
+ * Values are those of Lasso's LassoHttpMethod
  */
 export enum HttpMethod {
-  NONE = 0,
-  GET = 1,
-  POST = 2,
-  REDIRECT = 3,
-  SOAP = 4,
-  ARTIFACT_GET = 5,
-  ARTIFACT_POST = 6,
+  NONE = -1,
+  GET = 2,
+  POST = 3,
+  REDIRECT = 4,
+  SOAP = 5,
+  ARTIFACT_GET = 6,
+  ARTIFACT_POST = 7,
 }
 
 /**
  * Signature methods for SAML messages
+ * Values are those of Lasso's LassoSignatureMethod
  */
 export enum SignatureMethod {
   RSA_SHA1 = 1,
-  RSA_SHA256 = 2,
-  RSA_SHA384 = 3,
-  RSA_SHA512 = 4,
+  RSA_SHA256 = 4,
+  RSA_SHA384 = 6,
+  RSA_SHA512 = 8,
 }
 
 /**
